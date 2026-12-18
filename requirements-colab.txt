@@ -6,3 +6,4 @@ accelerate==1.16.0
 # same version as the local app, so models/detector.joblib unpickles identically
 scikit-learn==1.10.0
 joblib==1.6.0
+huggingface_hub>=0.34

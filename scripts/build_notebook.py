@@ -25,8 +25,9 @@ inédites de MVTec AD `bottle` ?
 **Avant de lancer** (Exécution → Modifier le type d'exécution → **GPU T4**) :
 1. Dans Google Drive, créer `MyDrive/GenAI_Quality_Lab/`.
 2. Y déposer `genai_quality_lab_bundle.zip` (code, produit par `scripts/make_bundle.sh`).
-3. Y déposer `bottle.tar.xz` téléchargé depuis le site officiel MVTec AD (licence CC BY-NC-SA 4.0,
-   à accepter vous-même ; ne pas redistribuer).
+3. Données : soit `bottle.tar.xz` du site officiel MVTec AD déposé dans ce dossier, soit (par défaut si absent)
+   la copie Hugging Face `foersben/mvtec-ad` (même licence CC BY-NC-SA 4.0, révision figée, effectifs vérifiés
+   contre l'original : 209 train, 83 test, 63 masques). La source utilisée est écrite dans `results/data_source.json`.
 
 Protocole : partitions figées **avant** toute génération ; paramètres et seuils choisis sur `val` ;
 le `test` n'est utilisé qu'une fois (étape 8). Chaque étape écrit un JSON dans `results/`, recopié sur Drive.
@@ -40,14 +41,31 @@ import os, shutil, tarfile, zipfile
 from pathlib import Path
 DRIVE = Path('/content/drive/MyDrive/GenAI_Quality_Lab')
 WORK = Path('/content/MiniProjet')
+HF_REPO, HF_REVISION = 'foersben/mvtec-ad', 'c75b39616f84db43677bcc8228caaafaf5096d7f'
 assert (DRIVE / 'genai_quality_lab_bundle.zip').exists(), 'Déposer genai_quality_lab_bundle.zip dans ' + str(DRIVE)
-assert (DRIVE / 'bottle.tar.xz').exists(), 'Déposer bottle.tar.xz (MVTec AD) dans ' + str(DRIVE)
 if not WORK.exists():
     zipfile.ZipFile(DRIVE / 'genai_quality_lab_bundle.zip').extractall(WORK)
-if not (WORK / 'data' / 'bottle').exists():
+BOTTLE = WORK / 'data' / 'bottle'
+if not BOTTLE.exists():
     (WORK / 'data').mkdir(parents=True, exist_ok=True)
-    with tarfile.open(DRIVE / 'bottle.tar.xz') as tf:
-        tf.extractall(WORK / 'data', filter='data')
+    if (DRIVE / 'bottle.tar.xz').exists():
+        with tarfile.open(DRIVE / 'bottle.tar.xz') as tf:
+            tf.extractall(WORK / 'data', filter='data')
+        source = {'source': 'official MVTec AD bottle.tar.xz', 'url': 'https://www.mvtec.com/company/research/datasets/mvtec-ad'}
+    else:
+        from huggingface_hub import snapshot_download
+        snapshot_download(repo_id=HF_REPO, repo_type='dataset', revision=HF_REVISION,
+                          allow_patterns=['bottle/train/**', 'bottle/test/**', 'bottle/ground_truth/**', 'bottle/license.txt'],
+                          local_dir=WORK / 'data' / '_hf')
+        shutil.move(str(WORK / 'data' / '_hf' / 'bottle'), str(BOTTLE))
+        source = {'source': 'Hugging Face mirror (not the official site)', 'repo': HF_REPO, 'revision': HF_REVISION,
+                  'licence': 'CC BY-NC-SA 4.0', 'url': f'https://huggingface.co/datasets/{HF_REPO}'}
+    counts = {k: len(list((BOTTLE / k).glob('*/*.png'))) for k in ('train', 'test', 'ground_truth')}
+    assert counts == {'train': 209, 'test': 83, 'ground_truth': 63}, f'Effectifs inattendus : {counts}'
+    (WORK / 'results').mkdir(exist_ok=True)
+    import json as _json
+    (WORK / 'results' / 'data_source.json').write_text(_json.dumps({**source, 'counts': counts}, indent=2))
+    print('Données :', source, counts)
 # reprise après déconnexion : partitions figées, images synthétiques et résultats déjà produits
 if (DRIVE / 'splits.json').exists() and not (WORK / 'data' / 'splits.json').exists():
     shutil.copy(DRIVE / 'splits.json', WORK / 'data' / 'splits.json')
