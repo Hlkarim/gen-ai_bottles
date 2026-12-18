@@ -1,0 +1,7 @@
+# Colab (GPU T4): torch, torchvision, numpy, pandas, matplotlib, psutil are preinstalled.
+diffusers>=0.30
+transformers>=4.44
+accelerate>=0.33
+# same version as the local app, so models/detector.joblib unpickles identically
+scikit-learn==1.10.0
+joblib==1.6.0
