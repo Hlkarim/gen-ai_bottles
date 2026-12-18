@@ -2,7 +2,7 @@
 
 **Rapport technique — mini-projet « GenAI Quality Lab » (Master 2, IA générative)**
 
-Expériences exécutées sur Google Colab le 2026-12-18 (`results/run_info.json`). Tous les nombres proviennent des fichiers `results/*.json` ; leur provenance est donnée en annexe A. Statut : brouillon, à relire et valider par l'étudiant (§ 10).
+Expériences exécutées sur Google Colab le 2026-12-18 (`results/run_info.json`). Tous les nombres proviennent des fichiers `results/*.json` ; leur provenance est donnée en annexe A. Les figures sont extraites du notebook exécuté (`notebooks/GenAI_Quality_Lab_Colab_standalone_execute.ipynb`). Le rapport automatique `report/report.md` a été relu et validé par l'étudiant le 2026-12-18 (§ 10).
 
 ---
 
@@ -25,6 +25,14 @@ La question est opérationnalisée par une règle déclarée avant l'exécution 
 ### 2.1 Source des données
 
 Les images proviennent du miroir Hugging Face `foersben/mvtec-ad`, à une révision figée, et non du site officiel MVTec (`results/data_source.json`). Les effectifs ont été vérifiés : 209 normales d'entraînement, 83 images de test et 63 masques, ce qui correspond aux effectifs décrits dans l'ADR-001 (20 normales et 63 défauts au test). Licence : CC BY-NC-SA 4.0 ; les données ne sont pas versionnées. Les images 900×900 sont réduites à 256 px.
+
+Les images sont des vues de dessus de goulots de bouteilles. Les trois types de défauts sont les suivants : `broken_large` (large partie du goulot cassée), `broken_small` (petit éclat sur le bord) et `contamination` (corps étranger ou dépôt à l'intérieur). Les contraintes métier sont les suivantes. Les défauts sont rares et coûteux à collecter. Un défaut manqué (faux négatif) coûte plus cher qu'une fausse alarme. Une contamination peut être très discrète (figure 4b). Le contrôle doit être reproductible et explicable.
+
+![Figure 0a](figures/fig0a_normales_train.png)
+
+![Figure 0b](figures/fig0b_defauts_train_defect.png)
+
+**Figure 0 — Données réelles.** En haut, normales de `train`. En bas, les 12 défauts réels de `train_defect`, seuls défauts disponibles pour l'entraînement et la génération.
 
 ### 2.2 Partitions
 
@@ -80,7 +88,33 @@ L'AUROC est la métrique principale : elle ne dépend ni d'un seuil ni de la pr�
 
 ### 3.6 Assistant de rapport et application
 
-L'assistant (ADR-005) remplit un gabarit Markdown à partir de `results/*.json`, sans LLM. Chaque nombre porte sa clé source, et `verify_report` compare chaque nombre à la valeur JSON. Le rapport reste un brouillon tant qu'un humain ne l'a pas validé. L'application FastAPI (ADR-006, ADR-009) expose `POST /predict`, `GET /results`, `GET /report` et `POST /report/validate`, avec des codes d'erreur explicites. Le scénario servi est `patchcore`.
+L'assistant (ADR-005) remplit un gabarit Markdown à partir de `results/*.json`, sans LLM. Ce choix est délibéré. L'énoncé exige des affirmations vérifiables. Un gabarit déterministe ne peut pas inventer de chiffre. Les conclusions sont dérivées de règles déclarées avant l'exécution (marge m, IC, Holm, seuil de raccourci), et non rédigées librement. Un LLM local pourrait reformuler le texte, mais chaque nombre devrait alors repasser par `verify_report`. Chaque nombre porte sa clé source, et `verify_report` compare chaque nombre à la valeur JSON. Le rapport reste un brouillon tant qu'un humain ne l'a pas validé. L'application FastAPI (ADR-006, ADR-009) expose `POST /predict`, `GET /results`, `GET /report` et `POST /report/validate`, avec des codes d'erreur explicites. Le scénario servi est `patchcore`.
+
+### 3.7 Architecture
+
+```mermaid
+flowchart LR
+  A[MVTec AD bottle<br/>data/ hors git] --> B[data.py<br/>partitions figées + SHA-256<br/>garde anti-fuite]
+  B -->|train + masques train_defect| C1[generate_diffusion.py<br/>inpainting SD 1.5]
+  B -->|train + train_defect| C2[generate_vae.py<br/>VAE conv]
+  B -->|train + train_defect| C3[augment.py<br/>baselines copier-coller, augmentation]
+  C1 & C2 & C3 --> M[(results/synthetic_manifest.json)]
+  B --> F[features.py<br/>ResNet-18 gelé]
+  C1 & C2 & C3 --> F
+  F --> D[detect.py<br/>PatchCore-lite + régression logistique]
+  F --> ST[pipeline.py stage_study<br/>sélection des réglages sur val]
+  ST --> AN[analysis.py + evaluate.py<br/>seuil sur val, test unique verrouillé,<br/>bootstrap, Holm, raccourci]
+  D --> AN
+  F --> Q[quality.py<br/>fidélité, diversité, mémorisation]
+  AN --> R[(results/*.json)]
+  Q --> R
+  R --> S[report_assistant.py<br/>gabarit + verify_report]
+  S --> P[app/ FastAPI + security.py<br/>predict, results, report, validate]
+  D -->|models/detector.joblib + .sha256| P
+  P --> V[(report/validation.json<br/>validation humaine)]
+```
+
+**Figure A — Architecture du prototype.** Chaque étape écrit un JSON lu par l'étape suivante. Tout nombre du rapport est ainsi traçable, et chaque étape peut être rejouée seule. Les trois générateurs (diffusion, VAE, baselines) partagent le même format de sortie et le même extracteur gelé : la seule variable entre scénarios est l'ensemble d'entraînement. La sélection ne voit que `val` ; le test n'est lu qu'une fois, derrière un verrou. L'API, locale, vérifie les fichiers envoyés et l'empreinte du modèle. Détails et justification : `docs/architecture.md` et ADR-001 à ADR-009.
 
 ## 4. Résultats
 
@@ -179,7 +213,13 @@ Les valeurs ne sont donc pas toutes égales à 1,0. Elles sont toutefois toutes 
 
 Le modèle servi (`patchcore`) a lui aussi été choisi parmi des scénarios dont plusieurs atteignent une AUROC de validation de 1,000. Seul `synth_only_diffusion` est en dessous, à 0,932.
 
-[Figure 1 — AUROC de validation en fonction des étapes effectives (diffusion) — à insérer depuis le notebook]
+![Figure 1a](figures/fig1a_etude_parametres.png)
+
+**Figure 1a — Étude des paramètres sur la validation.** À gauche, diffusion : AUROC de validation selon la force, pour 10, 20 et 40 étapes (moyenne ± écart-type sur 3 graines ; tirets : `real_only`). Au centre, VAE : AUROC selon la température. À droite, effet de la graine : Δ AUROC de validation de chaque run par rapport à `real_only`. Tous les points sont à 1,000 ou juste en dessous (≥ 0,988) : la validation est saturée.
+
+![Figure 1b](figures/fig1b_etapes_effectives.png)
+
+**Figure 1b — Diffusion : AUROC de validation de chaque run selon le nombre d'étapes effectives** (`steps × strength`). Aucune tendance nette ; les écarts restent de l'ordre du centième.
 
 ### 4.6 Qualité des images synthétiques
 
@@ -194,8 +234,41 @@ Le modèle servi (`patchcore`) a lui aussi été choisi parmi des scénarios don
 
 Seuil de quasi-identité : 0,522. Les images de diffusion sont les plus éloignées des défauts réels. Elles restent quasi identiques à leur normale source dans 93 % des cas (0,933). Dans l'espace des descripteurs, le défaut inpainté modifie donc peu l'image : la recomposition ne touche que la région masquée, et le descripteur global dilue une petite région. La diversité élevée de la diffusion (0,993) est à interpréter avec prudence. Dans un espace centré sur la moyenne des normales, des images proches des normales ont des résidus de faible norme, dont l'orientation peut être dispersée. Il s'agit d'une hypothèse, non testée ici.
 
-[Figure 2 — Exemples d'images synthétiques (diffusion, VAE, contrôles, baselines) — à insérer depuis le notebook]
-[Figure 3 — Courbe de perte d'entraînement du VAE — à insérer depuis le notebook]
+**Figure 2 — Exemples d'images synthétiques produites lors de l'exécution.** Les titres donnent le type de défaut source et le réglage.
+
+![Figure 2a](figures/fig2a_diffusion.png)
+
+*2a — Diffusion (10 étapes, force 0,6).* Les défauts inpaintés sont à peine visibles : la bouteille reste presque identique à sa source, ce qui rejoint la part quasi identique de 0,933 mesurée plus haut.
+
+![Figure 2b](figures/fig2b_vae.png)
+
+*2b — VAE (τ = 0,5).* Le défaut est nettement visible, mais flou et en damier, avec des bords de collage marqués.
+
+![Figure 2c](figures/fig2c_controle_vae.png)
+
+*2c — Contrôles VAE (label 0).* Le même artefact de texture apparaît sans défaut. C'est cette signature qui explique l'AUROC de raccourci de 0,997 (§ 4.7).
+
+![Figure 2d](figures/fig2d_copypaste.png)
+
+*2d — Baseline copier-coller.* Régions de défauts réels recollées. Certaines contaminations débordent de la bouteille : c'est un échec de placement.
+
+![Figure 2e](figures/fig2e_augment.png)
+
+*2e — Baseline augmentation classique* (rotations, retournements, couleur).
+
+![Figure 2f](figures/fig2f_diffusion_reussites_echecs.png)
+
+*2f — Diffusion : réussites et échecs.* Les quatre premières images sont les plus proches d'un défaut réel dans l'espace des descripteurs ; les quatre dernières en sont les plus éloignées. Les réussites restent discrètes. Les échecs sont visuellement indiscernables d'une bouteille normale : l'inpainting a « réparé » la région au lieu d'y créer un défaut.
+
+![Figure 2g](figures/fig2g_vae_reussites_echecs.png)
+
+*2g — VAE : réussites et échecs, selon le même critère.* Les images les plus proches des défauts réels ont de grandes zones floues. Les plus éloignées ont de petits défauts qui ne ressemblent à aucun défaut réel.
+
+Constat visuel : aucune famille ne produit de défauts à la fois réalistes et variés. La diffusion est réaliste mais produit peu de défauts. Le VAE produit des défauts visibles mais porteurs d'artefacts. Ce constat est qualitatif et ne remplace pas les mesures : l'énoncé rappelle que la qualité visuelle ne constitue pas une preuve d'efficacité.
+
+![Figure 3](figures/fig3_perte_vae.png)
+
+**Figure 3 — Perte d'entraînement du VAE par époque (150 époques).** La perte reste basse et stable, puis présente un pic d'instabilité ponctuel vers l'époque 143 (environ 1,7·10⁶). Elle redescend ensuite. Le modèle utilisé est celui de la dernière époque, sans écrêtage du gradient ni sauvegarde du meilleur état. Ce pic n'est pas expliqué ici (une divergence passagère de la log-variance est probable). Il est signalé comme limite (§ 6).
 
 ### 4.7 Diagnostic de raccourci
 
@@ -212,7 +285,15 @@ Les jeux de contrôle sont asymétriques. Pour la diffusion, seules 10 normales 
 
 Sur le test, PatchCore-lite ne produit aucun faux positif et deux faux négatifs, tous deux de type `contamination` : `test/contamination/003.png` (score 1,743) et `test/contamination/019.png` (score 1,765). Le seuil fixé sur la validation est 1,872. Ces deux défauts sont donc juste sous le seuil, alors que l'AUROC de 1,000 indique un classement parfait : l'erreur vient du transfert du seuil, non de l'ordonnancement. Les vrais positifs aux scores les plus élevés couvrent les trois types (par exemple `test/contamination/014.png`, `test/broken_large/006.png`, `test/broken_small/003.png`).
 
-[Figure 4 — Exemples réussis et échecs (`results/examples.json`) — à insérer depuis le notebook]
+![Figure 4a](figures/fig4a_vrais_positifs.png)
+
+**Figure 4a — Réussites de détection** : les vrais positifs de PatchCore-lite aux scores les plus élevés, sur le test. Les trois types de défauts sont représentés.
+
+![Figure 4b](figures/fig4b_faux_negatifs.png)
+
+**Figure 4b — Échecs de détection** : les deux faux négatifs (`contamination` 003 et 019, scores 1,74 et 1,77 sous le seuil de 1,87). La contamination y est très faible et difficile à voir, même à l'œil.
+
+*Licence des figures : elles contiennent des images MVTec AD ou des images dérivées (CC BY-NC-SA 4.0, © MVTec Software GmbH). Elles sont reproduites à des fins académiques non commerciales et restent sous la même licence.*
 
 ## 5. Discussion
 
@@ -237,6 +318,7 @@ Sur le test, PatchCore-lite ne produit aucun faux positif et deux faux négatifs
 - **Traçabilité du code** : les JSON indiquent `git_sha: "unknown"`, car Colab a exécuté un bundle de code, sans dépôt git. `results/run_info.json` donne le commit (`66c24b8`) et l'empreinte SHA-256 du bundle. Le notebook exécuté est la version autonome `dist/GenAI_Quality_Lab_Colab_standalone.ipynb`.
 - **Poids SD 1.5 chargés via le repli `.bin` (pickle)** et non en safetensors (observé dans le journal Colab : « Defaulting to unsafe serialization », émis par `diffusers`, pas par le code du projet). La désérialisation pickle suppose de faire confiance au dépôt source.
 - **Non-déterminisme GPU** de la diffusion fp16 : une régénération peut différer légèrement. Le déterminisme n'est testé que sur CPU (G2).
+- **Instabilité de l'entraînement du VAE** : la perte présente un pic ponctuel vers l'époque 143 (figure 3). Le modèle de la dernière époque est utilisé, sans écrêtage du gradient ni sauvegarde du meilleur état. La qualité des images VAE peut en dépendre.
 - **Descripteurs globaux** : ils diluent les petits défauts, ce qui pénalise les scénarios supervisés et, probablement, la diffusion.
 - **Nouveau découpage** : les scores ne sont pas comparables au benchmark officiel MVTec AD (ADR-001, ADR-008).
 - **Une seule catégorie** (`bottle`) : aucune généralisation à d'autres produits.
@@ -250,7 +332,8 @@ Sur le test, PatchCore-lite ne produit aucun faux positif et deux faux négatifs
 4. **Rendre la validation informative** : réduire sa facilité (plus de défauts, défauts plus fins) ou sélectionner sur une métrique non saturée, avec une règle explicite de départage des ex aequo.
 5. **Réduire le raccourci et mieux le mesurer** : appliquer le même post-traitement (collage, flou) aux normales et aux défauts synthétiques. Produire des jeux de contrôle plus grands et de même taille pour toutes les familles, et pour chaque réglage. Garder les scénarios `_ctrl` et le diagnostic GroupKFold comme critères d'acceptation d'un générateur.
 6. **Améliorer la diffusion** : prompts et masques plus contraints, ou méthode dédiée (par exemple AnomalyDiffusion), en vérifiant que les défauts générés s'éloignent de la normale source dans l'espace du détecteur.
-7. **Données et traçabilité** : refaire l'exécution avec le téléchargement officiel MVTec AD, depuis un checkout git (SHA réel dans les JSON), avec des poids au format safetensors.
+7. **Stabiliser le VAE** : écrêter le gradient, borner la log-variance et conserver l'état de plus faible perte de validation.
+8. **Données et traçabilité** : refaire l'exécution avec le téléchargement officiel MVTec AD, depuis un checkout git (SHA réel dans les JSON), avec des poids au format safetensors.
 
 ## 8. Ressources
 
@@ -298,13 +381,30 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 - AnomalyDiffusion (arXiv:2312.05767) : cité comme travail connexe et alternative écartée ; non utilisé.
 - Bibliothèques : diffusers, PyTorch, scikit-learn, FastAPI (licences Apache-2.0, BSD, BSD, MIT selon le README). Le dépôt ne déclare aucune autre reprise de code tiers.
 
-**Outils d'IA.** Le code, les tests, la documentation et le présent brouillon de rapport ont été produits avec Claude Code (Anthropic), sous la direction de l'étudiant, selon une organisation multi-agents :
+**Outils d'IA.** Le code, les tests, la documentation et le présent rapport ont été produits avec Claude Code (Anthropic), sous la direction de l'étudiant, selon une organisation multi-agents :
 - un agent principal a établi le plan et le contrat d'interfaces ;
 - des agents « coder » ont écrit les modules en parallèle sur des fichiers disjoints ;
 - des agents de revue (Python, protocole ML, sécurité, tests) ont relu le code, ce qui a conduit aux ADR-007 à ADR-009 ;
 - un agent de rédaction a produit ce rapport à partir de `results/*.json` et de `docs/`.
+- une passe de vérification de conformité à l'énoncé (18/12/2026) a ajouté les figures (extraites du notebook exécuté), les références et la description des défauts, mis à jour le schéma d'architecture et signalé l'instabilité du VAE. Les figures et les chiffres proviennent tous de l'exécution réelle.
 
-Les résultats chiffrés proviennent exclusivement de l'exécution du notebook sur Colab. Le rapport auto-généré `report/report.md` est produit par gabarit, sans LLM, et vérifié par `verify_report`. L'étudiant doit relire et valider ce rapport. La validation (nom, décision, horodatage) est enregistrée dans `report/validation.json` via `POST /report/validate`. À la date de rédaction, `report/report.md` porte le statut « Brouillon : non validé » et aucun fichier `report/validation.json` n'est présent. L'étudiant reste responsable de l'ensemble du contenu.
+Les résultats chiffrés proviennent exclusivement de l'exécution du notebook sur Colab. Le rapport auto-généré `report/report.md` est produit par gabarit, sans LLM, et vérifié par `verify_report`. La validation humaine (nom, décision, horodatage, empreinte SHA-256 du rapport) est enregistrée dans `report/validation.json` via `POST /report/validate`. L'étudiant a relu le rapport automatique et l'a validé (« approved ») le 2026-12-18. Lors de cette relecture, il a fait corriger la conclusion. Elle qualifiait de « significative » l'amélioration du VAE sur la seule base de l'IC non ajusté. Elle indique désormais qu'elle n'est pas significative après correction de Holm (commit `3416d94`). `GET /report` renvoie l'en-tête `x-report-status: approved`. Toute modification ultérieure des résultats ou du gabarit fait passer ce statut à « stale ». Le fichier `validation.json` contient un nom : il n'est pas versionné. L'étudiant reste responsable de l'ensemble du contenu.
+
+## Références
+
+- Kingma, D. P., Welling, M. (2014). *Auto-Encoding Variational Bayes*. ICLR. arXiv:1312.6114.
+- Goodfellow, I. et al. (2014). *Generative Adversarial Nets*. NeurIPS. arXiv:1406.2661 (famille écartée, § 3.1).
+- Ho, J., Jain, A., Abbeel, P. (2020). *Denoising Diffusion Probabilistic Models*. NeurIPS. arXiv:2006.11239.
+- Song, Y. (2021). *Generative Modeling by Estimating Gradients of the Data Distribution*. https://yang-song.net/blog/2021/score/
+- Rombach, R. et al. (2022). *High-Resolution Image Synthesis with Latent Diffusion Models*. CVPR. arXiv:2112.10752 (base de Stable Diffusion 1.5).
+- Roth, K. et al. (2022). *Towards Total Recall in Industrial Anomaly Detection* (PatchCore). CVPR. arXiv:2106.08265.
+- Hu, T. et al. (2024). *AnomalyDiffusion: Few-Shot Anomaly Image Generation with Diffusion Model*. AAAI. arXiv:2312.05767.
+- He, K. et al. (2016). *Deep Residual Learning for Image Recognition*. CVPR (ResNet-18).
+- Bergmann, P. et al. (2019). *MVTec AD — A Comprehensive Real-World Dataset for Unsupervised Anomaly Detection*. CVPR.
+- Holm, S. (1979). *A Simple Sequentially Rejective Multiple Test Procedure*. Scandinavian Journal of Statistics, 6(2), 65–70.
+- Youden, W. J. (1950). *Index for rating diagnostic tests*. Cancer, 3(1), 32–35.
+- Efron, B., Tibshirani, R. (1993). *An Introduction to the Bootstrap*. Chapman & Hall.
+- Logiciels (versions de l'exécution, § 9) : PyTorch 2.14.1, torchvision 0.29.1, diffusers 0.43.0, scikit-learn 1.10.0, NumPy 2.4.6, FastAPI. Stanford CS230 Project Guidelines, https://cs230.stanford.edu/project/ (organisation du projet).
 
 ---
 

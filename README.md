@@ -13,10 +13,12 @@ src/            data (partitions figées), generate_diffusion, generate_vae, fea
                 evaluate, quality, report_assistant, pipeline (orchestration)
 app/            API FastAPI + page HTML (soumettre une image, résultats, rapport, validation)
 tests/          tests pytest sur images factices (aucune donnée réelle)
-notebooks/      GenAI_Quality_Lab_Colab.ipynb (exécution complète sur GPU T4)
+notebooks/      GenAI_Quality_Lab_Colab.ipynb (version Drive) ;
+                GenAI_Quality_Lab_Colab_standalone_execute.ipynb (notebook exécuté, sorties et figures)
 scripts/        build_notebook.py, make_bundle.sh
 docs/           plan, spec, architecture, ADR
-data/           hors git (licence MVTec)      results/  métriques JSON      report/  rapport
+data/           hors git (licence MVTec)      results/  métriques JSON
+report/         rapport_technique.md, report.md (rapport vérifié), figures/ (extraites du notebook exécuté)
 ```
 
 ## 1. Installation locale (tests, application)
@@ -40,7 +42,8 @@ Le code est intégré au notebook ; les données viennent de la copie Hugging Fa
 officiel) dans `MyDrive/GenAI_Quality_Lab/`, ouvrir `notebooks/GenAI_Quality_Lab_Colab.ipynb`, tout exécuter.
 
 **Résultats** : `results/*.json` (run du 18/12/2026, voir `results/run_info.json`), rapport vérifié
-`report/report.md`, rapport technique `report/rapport_technique.md`.
+`report/report.md` (validé par l'étudiant le 18/12/2026), rapport technique `report/rapport_technique.md`,
+notebook exécuté `notebooks/GenAI_Quality_Lab_Colab_standalone_execute.ipynb`.
 
 ## 3. Application
 ```bash
@@ -69,6 +72,7 @@ Graine globale `SEED=42` (`src/config.py`) ; graines par image `run_seed·10000 
 | Ressource | Licence / source |
 |-----------|------------------|
 | MVTec AD | CC BY-NC-SA 4.0 — non redistribué (hors git) |
+| Figures `report/figures/`, notebook exécuté | vignettes dérivées de MVTec AD, CC BY-NC-SA 4.0, usage académique non commercial |
 | `stable-diffusion-v1-5/stable-diffusion-inpainting` | CreativeML OpenRAIL-M (Hugging Face) |
 | ResNet-18 ImageNet (torchvision) | BSD-3-Clause (code), poids torchvision |
 | PatchCore (Roth et al., 2022) | idée réimplémentée de façon simplifiée, pas de code copié |
