@@ -190,9 +190,9 @@ Python `3.13.18`, GPU `Tesla T4`, RAM 12.670⟦bench.env.ram_total_gb⟧ Go, VRA
 Marge de non-infériorité m = 0.050⟦metrics.margin⟧ (différence d'AUROC).
 
 - Famille `diffusion` : non concluant : l'IC [-0.108⟦metrics.contrasts.real_plus_diffusion_vs_real_only.ci_low⟧ ; 0.051⟦metrics.contrasts.real_plus_diffusion_vs_real_only.ci_high⟧] est trop large pour conclure.
-- Famille `vae` : amélioration significative (delta 0.032⟦metrics.contrasts.real_plus_vae_vs_real_only.delta⟧, IC [0.003⟦metrics.contrasts.real_plus_vae_vs_real_only.ci_low⟧ ; 0.071⟦metrics.contrasts.real_plus_vae_vs_real_only.ci_high⟧]).
+- Famille `vae` : amélioration selon l'IC non ajusté, non significative après correction de Holm (p ajusté 0.120⟦metrics.holm.real_plus_vae_vs_real_only⟧) (delta 0.032⟦metrics.contrasts.real_plus_vae_vs_real_only.delta⟧, IC [0.003⟦metrics.contrasts.real_plus_vae_vs_real_only.ci_low⟧ ; 0.071⟦metrics.contrasts.real_plus_vae_vs_real_only.ci_high⟧]).
   - face à `real_plus_copypaste` : effet négligeable démontré (|Δ| < m) (delta 0.003⟦metrics.contrasts.real_plus_vae_vs_real_plus_copypaste.delta⟧, IC [-0.006⟦metrics.contrasts.real_plus_vae_vs_real_plus_copypaste.ci_low⟧ ; 0.017⟦metrics.contrasts.real_plus_vae_vs_real_plus_copypaste.ci_high⟧]).
-  - face à `real_plus_augment` : amélioration significative (delta 0.037⟦metrics.contrasts.real_plus_vae_vs_real_plus_augment.delta⟧, IC [0.006⟦metrics.contrasts.real_plus_vae_vs_real_plus_augment.ci_low⟧ ; 0.090⟦metrics.contrasts.real_plus_vae_vs_real_plus_augment.ci_high⟧]).
+  - face à `real_plus_augment` : amélioration selon l'IC non ajusté, non significative après correction de Holm (p ajusté 0.108⟦metrics.holm.real_plus_vae_vs_real_plus_augment⟧) (delta 0.037⟦metrics.contrasts.real_plus_vae_vs_real_plus_augment.delta⟧, IC [0.006⟦metrics.contrasts.real_plus_vae_vs_real_plus_augment.ci_low⟧ ; 0.090⟦metrics.contrasts.real_plus_vae_vs_real_plus_augment.ci_high⟧]).
   - Amélioration par rapport à real_only, mais non attribuable au modèle génératif (une baseline simple fait aussi bien).
 - IC larges : peu de normales au test (20⟦metrics.design.test_n_neg⟧ normales).
 - Diagnostic de raccourci pour `vae` : AUROC 0.997⟦metrics.shortcut.vae.auroc⟧ supérieur au seuil, raccourci probable : l'effet mesuré peut venir d'un artefact de génération.

@@ -5,6 +5,7 @@ from src.report_core import NA, ND, code, get, is_num, table, tag
 
 FAMILIES = {"diffusion": "real_plus_diffusion", "vae": "real_plus_vae"}
 DEFAULT_MARGIN = 0.05
+HOLM_ALPHA = 0.05
 SHORTCUT_LIMIT = 0.7
 SELECTION_KEYS = (
     "steps", "strength", "temperature", "seed", "val_auroc", "val_auroc_mean", "val_auroc_sd",
@@ -227,7 +228,14 @@ def _rule(d: dict, got) -> tuple[str, str]:
     """(verdict, rendered 'delta, IC') for a (lo, hi, key) triple."""
     lo, hi, key = got
     ci = f"[{tag(d, key + '.ci_low')} ; {tag(d, key + '.ci_high')}]"
-    return verdict(lo, hi, margin(d)), f"delta {tag(d, key + '.delta')}, IC {ci}"
+    text, detail = verdict(lo, hi, margin(d)), f"delta {tag(d, key + '.delta')}, IC {ci}"
+    # The CI is unadjusted: when Holm over the primary contrasts disagrees, say so.
+    holm_key = "metrics.holm." + key.rsplit(".", 1)[1]
+    p_adj = get(d, holm_key)
+    if text.endswith("significative") and is_num(p_adj) and p_adj > HOLM_ALPHA:
+        text = (text.replace(" significative", "") + " selon l'IC non ajusté, non significative "
+                f"après correction de Holm (p ajusté {tag(d, holm_key)})")
+    return text, detail
 
 
 def _baseline_verdicts(d: dict, family: str) -> dict[str, tuple[str, str] | None]:

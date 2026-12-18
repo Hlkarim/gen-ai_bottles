@@ -350,3 +350,14 @@ def test_run_level_ci_winners_curse_and_design(tmp_path):
     concl = md.split("## 11.")[1]
     assert "raccourci probable" in concl and "IC larges : peu de normales au test" in concl
     assert verify_report(md, res) == []
+
+
+def test_conclusion_flags_holm_non_significance(tmp_path):
+    res = make_results(tmp_path, diff=(0.01, 0.05), vae=(0.01, 0.05),
+                       metrics_extra={"holm": {"real_plus_diffusion": 0.12, "real_plus_vae": 0.01}})
+    md = build_report(res)
+    concl = md.split("## 11.")[1].split("## 12.")[0]
+    assert ("Famille `diffusion` : amélioration selon l'IC non ajusté, non significative après "
+            "correction de Holm (p ajusté 0.120⟦metrics.holm.real_plus_diffusion⟧)") in concl
+    assert "Famille `vae` : amélioration significative" in concl
+    assert verify_report(md, res) == []
