@@ -16,6 +16,7 @@ extend-exclude = [".venv", "notebooks", "*.ipynb"]  # notebooks are generated / 
 [tool.ruff.lint.per-file-ignores]
 "scripts/build_notebook.py" = ["E501"]  # notebook cell sources are kept readable as-is
 "scripts/gen_interfaces.py" = ["E501"]  # embedded Markdown
+"scripts/build_standalone.py" = ["E501"]  # embedded cell sources
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "RUF"]

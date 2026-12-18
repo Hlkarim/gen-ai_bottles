@@ -1,0 +1,64 @@
+{
+  "meta": {
+    "created_utc": "2026-12-18T05:26:02+00:00",
+    "git_sha": "unknown",
+    "seed": 42
+  },
+  "env": {
+    "python": "3.13.18",
+    "platform": "Linux-6.6.159+-x86_64-with-glibc2.39",
+    "cpu": "x86_64",
+    "ram_total_gb": 12.67,
+    "gpu_name": "Tesla T4",
+    "vram_total_gb": 14.56,
+    "versions": {
+      "torch": "2.14.1+cu130",
+      "torchvision": "0.29.1+cu130",
+      "diffusers": "0.43.0",
+      "sklearn": "1.10.0",
+      "numpy": "2.4.6"
+    }
+  },
+  "stages": {
+    "generate_vae": {
+      "seconds": 57.713,
+      "peak_ram_gb": 1.935,
+      "peak_vram_gb": 0.189
+    },
+    "generate_diffusion": {
+      "seconds": 1440.152,
+      "peak_ram_gb": 7.156,
+      "peak_vram_gb": 2.622
+    },
+    "generate_baselines": {
+      "seconds": 7.257,
+      "peak_ram_gb": 3.72,
+      "peak_vram_gb": 0.016
+    },
+    "features": {
+      "seconds": 40.189,
+      "peak_ram_gb": 4.023,
+      "peak_vram_gb": 0.306
+    },
+    "study": {
+      "seconds": 1.322,
+      "peak_ram_gb": 3.888,
+      "peak_vram_gb": 0.016
+    },
+    "fit_patchcore": {
+      "seconds": 8.779,
+      "peak_ram_gb": 3.85,
+      "peak_vram_gb": 0.126
+    },
+    "fit_supervised": {
+      "seconds": 0.161,
+      "peak_ram_gb": 3.828,
+      "peak_vram_gb": 0.016
+    },
+    "statistics": {
+      "seconds": 217.933,
+      "peak_ram_gb": 3.829,
+      "peak_vram_gb": 0.016
+    }
+  }
+}

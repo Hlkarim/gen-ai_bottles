@@ -1,0 +1,43 @@
+{
+  "meta": {
+    "created_utc": "2026-12-18T05:26:02+00:00",
+    "git_sha": "unknown",
+    "seed": 42
+  },
+  "diffusion": {
+    "n": 30,
+    "fidelity_mean": 0.8107287772974351,
+    "fidelity_median": 0.8104040091726501,
+    "diversity": 0.9933236660732814,
+    "memorization_frac": 0.9333333333333333,
+    "source_similarity_mean": 0.8354062448806929,
+    "memorization_threshold": 0.5217016624526296
+  },
+  "vae": {
+    "n": 30,
+    "fidelity_mean": 0.4717070625431285,
+    "fidelity_median": 0.4634802353918934,
+    "diversity": 0.5512635379039376,
+    "memorization_frac": 0.13333333333333333,
+    "source_similarity_mean": 0.2914927963547819,
+    "memorization_threshold": 0.5217016624526296
+  },
+  "copypaste": {
+    "n": 30,
+    "fidelity_mean": 0.38601248765639135,
+    "fidelity_median": 0.39684843897742716,
+    "diversity": 0.5726303361291276,
+    "memorization_frac": 0.13333333333333333,
+    "source_similarity_mean": 0.33611859192535865,
+    "memorization_threshold": 0.5217016624526296
+  },
+  "augment": {
+    "n": 30,
+    "fidelity_mean": 0.25846574858388893,
+    "fidelity_median": 0.20447157415866746,
+    "diversity": 0.626436876178976,
+    "memorization_frac": 0.8666666666666667,
+    "source_similarity_mean": 0.7181885458663978,
+    "memorization_threshold": 0.5217016624526296
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "note": "Colab run executed from a code bundle (no git checkout), so meta.git_sha reads 'unknown' in the other JSON files.",
+  "code_commit": "66c24b8",
+  "bundle_sha256": "ccfae2087ef35820bc397776c379fef71b58e2e046b887a90edfe71e7c9f3f86",
+  "notebook": "dist/GenAI_Quality_Lab_Colab_standalone.ipynb (scripts/build_standalone.py, n_per_run=10)",
+  "runtime": "Google Colab, Tesla T4 (14.56 GB VRAM), 12.67 GB RAM, torch 2.14.1+cu130, diffusers 0.43.0, scikit-learn 1.10.0",
+  "date": "2026-12-18, approx. 05:55-06:27 CET",
+  "data": "results/data_source.json (Hugging Face mirror foersben/mvtec-ad, pinned revision, counts checked)"
+}

@@ -1,0 +1,43 @@
+{
+  "meta": {
+    "created_utc": "2026-12-18T05:26:02+00:00",
+    "git_sha": "unknown",
+    "seed": 42
+  },
+  "scenario": "patchcore",
+  "false_positives": [],
+  "false_negatives": [
+    {
+      "path": "test/contamination/003.png",
+      "defect": "contamination",
+      "score": 1.742598056793213
+    },
+    {
+      "path": "test/contamination/019.png",
+      "defect": "contamination",
+      "score": 1.7650961875915527
+    }
+  ],
+  "true_positives": [
+    {
+      "path": "test/contamination/014.png",
+      "defect": "contamination",
+      "score": 3.6792876720428467
+    },
+    {
+      "path": "test/broken_large/006.png",
+      "defect": "broken_large",
+      "score": 3.6788368225097656
+    },
+    {
+      "path": "test/contamination/017.png",
+      "defect": "contamination",
+      "score": 3.6342859268188477
+    },
+    {
+      "path": "test/broken_small/003.png",
+      "defect": "broken_small",
+      "score": 3.57245135307312
+    }
+  ]
+}
