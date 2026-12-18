@@ -40,7 +40,7 @@ Plan d'évaluation.
 - Seconde famille : auto-encodeur variationnel (VAE) convolutionnel.
 - Extracteur ResNet-18 gelé (ImageNet) ; référence non supervisée PatchCore-lite.
 - Détecteur supervisé : régression logistique sur l'embedding global.
-- Seuil de décision choisi sur la validation (maximisation du F1), jamais sur le test.
+- Seuil de décision choisi sur la validation (indice de Youden, point milieu), jamais sur le test.
 
 ## 4. Résultats sur le test réel
 

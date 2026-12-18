@@ -52,7 +52,7 @@ METHODS = (
     "- Seconde famille : auto-encodeur variationnel (VAE) convolutionnel.\n"
     "- Extracteur ResNet-18 gelé (ImageNet) ; référence non supervisée PatchCore-lite.\n"
     "- Détecteur supervisé : régression logistique sur l'embedding global.\n"
-    "- Seuil de décision choisi sur la validation (maximisation du F1), jamais sur le test."
+    "- Seuil de décision choisi sur la validation (indice de Youden, point milieu), jamais sur le test."
 )
 LIMITS = (
     "- Nouveau découpage des données : les scores ne sont pas comparables au benchmark officiel MVTec AD.\n"

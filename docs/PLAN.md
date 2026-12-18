@@ -16,7 +16,7 @@ Les données synthétiques améliorent-elles la détection de défauts sur des i
 | `m5-app` | `src/report_assistant.py`, `app/` (FastAPI) | tests rapport + API verts |
 | `m6-colab` | `notebooks/GenAI_Quality_Lab_Colab.ipynb`, `scripts/make_bundle.sh` | notebook valide, bundle construit |
 | `m7-results` | `results/*.json` produits sur Colab | toutes les métriques présentes |
-| `m8-report` | `report/rapport_technique.md`, déclaration IA, validation humaine | rapport vérifié contre `results/` |
+| `m8-report` | `report/rapport_technique.md`, déclaration IA ; validation humaine à faire par l’étudiant | chiffres tracés vers `results/` (annexe A) |
 
 ## Versionnage
 - Branche `main`, commits conventionnels (`feat:`, `test:`, `docs:`, `chore:`).
