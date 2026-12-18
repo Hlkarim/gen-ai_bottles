@@ -25,6 +25,9 @@ from src.report_extra import (
     FAMILIES,
     conclude,
     conclusion,
+    contrasts_block,
+    design_block,
+    holm_on_contrasts,
     run_level_block,
     scenario_list,
     selection_block,
@@ -38,7 +41,7 @@ __all__ = ["build_report", "conclude", "load_results", "report_status", "resolve
 BARE_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
 SEPARATOR_RE = re.compile(r"^\s*\|?[\s:\-|]+\|?\s*$")
 HEADING_RE = re.compile(r"^## (\d+)\.")
-CHECKED_SECTIONS = range(4, 9)
+CHECKED_SECTIONS = range(4, 10)
 DECISIONS = ("approved", "rejected")
 TRAIN_KEYS = ("normal", "real_defect", "synthetic")
 RUN_KEYS = ("seed", "steps", "strength", "temperature", "val_auroc", "val_ap", "n")
@@ -93,6 +96,8 @@ def _data_section(d: dict) -> str:
     if "real_only" in m.get("scenarios", {}):
         tp = "metrics.scenarios.real_only.test"
         out.append(f"Test réel : {tag(d, tp + '.n_pos')} défauts, {tag(d, tp + '.n_neg')} normales.")
+    if blk := design_block(d):
+        out.append(blk)
     return "\n\n".join(out)
 
 
@@ -112,7 +117,7 @@ def _deltas_table(d: dict) -> str | None:
     m = d.get("metrics")
     if not m or not m.get("deltas"):
         return None
-    holm = isinstance(m.get("holm"), dict)
+    holm = isinstance(m.get("holm"), dict) and not holm_on_contrasts(d)
     rows = []
     for s in m["deltas"]:
         p = f"metrics.deltas.{s}"
@@ -198,13 +203,15 @@ def build_report(results_dir: Path) -> str:
         section(2, "Données", _data_section(d)),
         section(3, "Méthodes", METHODS),
         section(4, "Résultats sur le test réel", _results_section(d)),
-        section(5, "Effet des données synthétiques", _deltas_section(d)),
-        section(6, "Étude des paramètres (validation)", _study_section(d)),
-        section(7, "Qualité des images synthétiques", _quality_section(d)),
-        section(8, "Ressources", _resources_section(d)),
-        section(9, "Limites", LIMITS),
-        section(10, "Conclusion", conclusion(d)),
-        section(11, "Statut de validation", status),
+        section(5, "Question principale : le gain est-il dû au modèle génératif ?",
+                contrasts_block(d) or NA),
+        section(6, "Effet des données synthétiques", _deltas_section(d)),
+        section(7, "Étude des paramètres (validation)", _study_section(d)),
+        section(8, "Qualité des images synthétiques", _quality_section(d)),
+        section(9, "Ressources", _resources_section(d)),
+        section(10, "Limites", LIMITS),
+        section(11, "Conclusion", conclusion(d)),
+        section(12, "Statut de validation", status),
     ]
     return "\n".join(parts)
 
@@ -225,7 +232,7 @@ def _bare_numbers(report_md: str) -> list[str]:
 
 
 def verify_report(report_md: str, results_dir: Path, tol: float = 5e-4) -> list[str]:
-    """Return problems: unknown key, value mismatch beyond ``tol``, untagged numbers in sections 4-8."""
+    """Return problems: unknown key, value mismatch beyond ``tol``, untagged numbers in sections 4-9."""
     data = load_results(results_dir)
     problems: list[str] = []
     for num, key in TAG_RE.findall(report_md):

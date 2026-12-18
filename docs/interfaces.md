@@ -92,6 +92,7 @@ def choose_threshold(y_val: 'np.ndarray', s_val: 'np.ndarray', rule: 'str' = 'yo
 def compute_metrics(y, s, threshold: 'float') -> 'dict'
 def bootstrap_ci(y, s, metric: 'str' = 'auroc', n_boot: 'int' = 1000, seed: 'int' = 42, alpha: 'float' = 0.05) -> 'tuple[float, float]'
 def paired_bootstrap_delta(y, s_a, s_b, n_boot: 'int' = 1000, seed: 'int' = 42) -> 'dict'
+def stratified_indices(y, n_boot: 'int' = 1000, seed: 'int' = 42) -> 'list[np.ndarray]'
 def holm(pvals: 'dict[str, float]') -> 'dict[str, float]'
 class Bench(name: 'str' = '', interval: 'float' = 0.05)
 ```
@@ -105,27 +106,34 @@ def calibrated_threshold(real_a: 'np.ndarray', real_b: 'np.ndarray', center: 'np
 def quality_report(synth: 'np.ndarray', real_defect: 'np.ndarray', sources: 'np.ndarray', center: 'np.ndarray | None' = None, thr: 'float' = 0.98) -> 'dict'
 ```
 
-## src/pipeline.py — End-to-end experiment: splits -> generation -> features -> study (val) -> test -> report inputs.
+## src/pipeline.py — End-to-end experiment: splits -> generation -> features -> study (val). Test-side stages live in
 ```python
-class StudyGrid(n_per_run: 'int' = 20, diffusion_steps: 'tuple[int, ...]' = (15, 30, 50), diffusion_strengths: 'tuple[float, ...]' = (0.6, 0.8, 1.0), vae_temperatures: 'tuple[float, ...]' = (0.5, 1.0, 1.5), seeds: 'tuple[int, ...]' = (0, 1, 2), families: 'tuple[str, ...]' = ('diffusion', 'vae')) -> None
+class StudyGrid(n_per_run: 'int' = 15, diffusion_steps: 'tuple[int, ...]' = (10, 20, 40), diffusion_strengths: 'tuple[float, ...]' = (0.6, 0.8, 1.0), vae_temperatures: 'tuple[float, ...]' = (0.5, 1.0, 1.5), seeds: 'tuple[int, ...]' = (0, 1, 2), families: 'tuple[str, ...]' = ('diffusion', 'vae')) -> None
     def settings(self, family: 'str') -> 'list[dict]'
     def runs(self, family: 'str') -> 'list[dict]'
-    def control_setting(self, family: 'str') -> 'dict'
 def run_key(family: 'str', params: 'dict') -> 'str'
+def control_key(family: 'str', setting: 'dict') -> 'str'
 def stage_splits(paths: 'ProjectPaths', force: 'bool' = False) -> 'dict'
 def stage_generate_vae(paths: 'ProjectPaths', splits: 'dict', grid: 'StudyGrid', device: 'str', vae_cfg=None) -> 'tuple[list[dict], list[float]]'
 def stage_generate_diffusion(paths: 'ProjectPaths', splits: 'dict', grid: 'StudyGrid', device: 'str', base_cfg=None, pipe=None) -> 'list[dict]'
 def stage_generate_baselines(paths: 'ProjectPaths', splits: 'dict', grid: 'StudyGrid') -> 'list[dict]'
 def save_manifest(paths: 'ProjectPaths', items: 'list[dict]') -> 'Path'
+def all_families(grid: 'StudyGrid') -> 'tuple[str, ...]'
 def group_runs(items: 'list[dict]', grid: 'StudyGrid') -> 'dict[str, list[int]]'
 def stage_features(paths: 'ProjectPaths', splits: 'dict', items: 'list[dict]', device: 'str', extractor=None) -> 'dict[str, np.ndarray]'
 def val_view(feats: 'dict') -> 'dict'
+def fit_supervised(feats: 'dict', pos: 'list[int] | None' = None, neg: 'list[int] | None' = None, use_real: 'bool' = True)
+def auroc(y: 'np.ndarray', s: 'np.ndarray') -> 'float'
 def stage_study(paths: 'ProjectPaths', feats: 'dict', items: 'list[dict]', grid: 'StudyGrid') -> 'dict'
 def load_study(paths: 'ProjectPaths') -> 'dict'
-def stage_evaluate(paths: 'ProjectPaths', splits: 'dict', feats: 'dict', study: 'dict', grid: 'StudyGrid', n_boot: 'int' = 1000, device: 'str' = 'cpu', force: 'bool' = False) -> 'dict'
-def stage_quality(paths: 'ProjectPaths', feats: 'dict', study: 'dict') -> 'dict'
-def save_bench(paths: 'ProjectPaths', stages: 'dict') -> 'Path'
 def seed_everything() -> 'None'
+```
+
+## src/analysis.py — Test-side stages: final evaluation (once), primary contrasts, run-level analysis, shortcut
+```python
+def stage_evaluate(paths: 'ProjectPaths', splits: 'dict', feats: 'dict', study: 'dict', grid, n_boot: 'int' = 1000, device: 'str' = 'cpu', force: 'bool' = False, items: 'list[dict] | None' = None) -> 'dict'
+def stage_quality(paths: 'ProjectPaths', feats: 'dict', study: 'dict', grid=None) -> 'dict'
+def save_bench(paths: 'ProjectPaths', stages: 'dict') -> 'Path'
 ```
 
 ## src/report_assistant.py — Template-based report assistant: every number carries its JSON source key (ADR-005).

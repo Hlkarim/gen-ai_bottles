@@ -106,13 +106,16 @@ def bootstrap_ci(
 def paired_bootstrap_delta(y, s_a, s_b, n_boot: int = 1000, seed: int = SEED) -> dict:
     """Stratified paired bootstrap of AUROC(b) - AUROC(a) with shared resampled indices.
 
-    ``p_le_0`` is the bootstrap fraction of deltas <= 0 (a one-sided proxy, not a p-value).
+    ``p_le_0`` / ``p_ge_0`` are bootstrap fractions of deltas <= 0 / >= 0 (proxies, not p-values).
+    ``p_two_sided`` = 2·min(p_le_0, p_ge_0), floored at 1/(n_boot+1) and capped at 1: a bootstrap
+    proxy that only reflects test-set resampling (generation/training variance is not included).
     """
     y = np.asarray(y).astype(int)
     a, b = np.asarray(s_a, dtype=float), np.asarray(s_b, dtype=float)
     nan = float("nan")
     if len(np.unique(y)) < 2:
-        return {"delta": nan, "ci_low": nan, "ci_high": nan, "p_le_0": nan, "n_boot": 0}
+        return {"delta": nan, "ci_low": nan, "ci_high": nan, "p_le_0": nan, "p_ge_0": nan,
+                "p_two_sided": nan, "n_boot": 0}
     rng = np.random.default_rng(seed)
     deltas = []
     for _ in range(n_boot):
@@ -121,8 +124,17 @@ def paired_bootstrap_delta(y, s_a, s_b, n_boot: int = 1000, seed: int = SEED) ->
     point = float(roc_auc_score(y, b) - roc_auc_score(y, a))
     d = np.asarray(deltas)
     lo, hi = np.percentile(d, [2.5, 97.5])
-    return {"delta": point, "ci_low": float(lo), "ci_high": float(hi),
-            "p_le_0": float(np.mean(d <= 0)), "n_boot": int(n_boot)}
+    p_le, p_ge = float(np.mean(d <= 0)), float(np.mean(d >= 0))
+    p_two = min(1.0, max(1.0 / (n_boot + 1), 2 * min(p_le, p_ge)))
+    return {"delta": point, "ci_low": float(lo), "ci_high": float(hi), "p_le_0": p_le, "p_ge_0": p_ge,
+            "p_two_sided": p_two, "n_boot": int(n_boot)}
+
+
+def stratified_indices(y, n_boot: int = 1000, seed: int = SEED) -> list[np.ndarray]:
+    """The stratified bootstrap resamples used by this module, for joint bootstraps elsewhere."""
+    y = np.asarray(y).astype(int)
+    rng = np.random.default_rng(seed)
+    return [_strat_idx(y, rng) for _ in range(n_boot)]
 
 
 def holm(pvals: dict[str, float]) -> dict[str, float]:

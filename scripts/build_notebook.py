@@ -110,15 +110,14 @@ show([load_image(paths.category_root / r.path) for r in td], [r.defect for r in 
 sync()
 """)
 
-md("## 4. Grille d'étude : chaque réglage × chaque graine")
+md("## 4. Grille d'étude : chaque réglage × chaque graine (reprise automatique)")
 code("""
-grid = P.StudyGrid(n_per_run=20)
-for fam in grid.families:
-    print(fam, ':', len(grid.settings(fam)), 'réglages ×', len(grid.seeds), 'graines =', len(grid.runs(fam)), 'runs')
-print('taille d’un ensemble sélectionné et des baselines :', grid.n_baseline)
-MANIFEST = paths.results / 'synthetic_manifest.json'
-RESUME = MANIFEST.exists()
-print('Reprise depuis un manifeste existant :', RESUME)
+grid = P.StudyGrid()   # 9 réglages diffusion + 3 VAE, × 3 graines, 15 images par run
+for fam in P.all_families(grid):
+    print(fam, ':', len(grid.settings(fam)), 'réglage(s) ×', len(grid.seeds), 'graines =', len(grid.runs(fam)), 'runs')
+print('taille d’un ensemble sélectionné = taille de chaque baseline :', grid.n_baseline)
+done = len(list((paths.results / 'runs').glob('*.json'))) if (paths.results / 'runs').exists() else 0
+print('runs déjà terminés (repris sans regénération) :', done)
 """)
 
 md("## 5. Famille 1 — VAE convolutionnel (+ contrôle « VAE normal »)")
@@ -126,38 +125,34 @@ code("""
 from src.evaluate import Bench
 from src.config import read_json
 stages = {}
-if RESUME:
-    items = read_json(MANIFEST)['items']
-    missing = [it['path'] for it in items if not (WORK / it['path']).exists()]
-    assert not missing, f'{len(missing)} images manquantes : relancer sans reprise'
-else:
-    with Bench('vae') as b:
-        vae_items, vae_hist = P.stage_generate_vae(paths, splits, grid, DEVICE)
-    stages['generate_vae'] = b.result
-    print(b.result, len(vae_items), 'images')
-    plt.plot(vae_hist); plt.xlabel('époque'); plt.ylabel('perte'); plt.title('VAE'); plt.show()
-    sel = [it for it in vae_items if it['label'] == 1][:8]
-    show([load_image(WORK / it['path']) for it in sel], [f"{it['defect']} T={it['temperature']}" for it in sel])
-    torch.cuda.empty_cache(); gc.collect()
+with Bench('vae') as b:
+    vae_items, vae_hist = P.stage_generate_vae(paths, splits, grid, DEVICE)
+stages['generate_vae'] = b.result
+print(b.result, len(vae_items), 'images')
+plt.plot(vae_hist); plt.xlabel('époque'); plt.ylabel('perte'); plt.title('VAE'); plt.show()
+sel = [it for it in vae_items if it['label'] == 1][:8]
+show([load_image(WORK / it['path']) for it in sel], [f"{it['defect']} T={it['temperature']}" for it in sel])
+torch.cuda.empty_cache(); gc.collect(); sync()
 """)
 
-md("## 6. Famille 2 — Diffusion (inpainting SD 1.5, recomposé sur l'original) + baselines sans IA générative")
+md("""## 6. Famille 2 — Diffusion (inpainting SD 1.5, région recomposée sur l'original) + baselines
+Étape la plus longue (≈ 1 h à 1 h 30 sur T4). En cas de déconnexion : relancer les cellules 0 à 6, les runs
+terminés sont repris depuis Drive.""")
 code("""
-if not RESUME:
-    with Bench('diffusion') as b:
-        diff_items = P.stage_generate_diffusion(paths, splits, grid, DEVICE)
-    stages['generate_diffusion'] = b.result
-    print(b.result, len(diff_items), 'images')
-    sel = [it for it in diff_items if it['label'] == 1][:8]
-    show([load_image(WORK / it['path']) for it in sel],
-         [f"{it['defect']} st={it['steps']} s={it['strength']}" for it in sel])
-    gc.collect(); torch.cuda.empty_cache()
-    with Bench('baselines') as b:
-        base_items = P.stage_generate_baselines(paths, splits, grid)
-    stages['generate_baselines'] = b.result
-    items = vae_items + diff_items + base_items
-    P.save_manifest(paths, items)
-    P.save_bench(paths, stages); sync()
+with Bench('diffusion') as b:
+    diff_items = P.stage_generate_diffusion(paths, splits, grid, DEVICE)
+stages['generate_diffusion'] = b.result
+print(b.result, len(diff_items), 'images')
+sel = [it for it in diff_items if it['label'] == 1][:8]
+show([load_image(WORK / it['path']) for it in sel],
+     [f"{it['defect']} st={it['steps']} s={it['strength']}" for it in sel])
+gc.collect(); torch.cuda.empty_cache(); sync()
+with Bench('baselines') as b:
+    base_items = P.stage_generate_baselines(paths, splits, grid)
+stages['generate_baselines'] = b.result
+items = vae_items + diff_items + base_items
+P.save_manifest(paths, items)
+P.save_bench(paths, stages); sync()
 for fam in ('copypaste', 'augment'):
     sel = [it for it in items if it['family'] == fam][:6]
     show([load_image(WORK / it['path']) for it in sel], [f"{fam} {it['defect']}" for it in sel])
@@ -201,15 +196,17 @@ P.save_bench(paths, stages); sync()
 
 md("## 8. Évaluation finale — une seule fois sur le `test` réel (verrou anti-réévaluation)")
 code("""
-out = P.stage_evaluate(paths, splits, feats, study, grid, device=DEVICE)
+out = P.stage_evaluate(paths, splits, feats, study, grid, device=DEVICE, items=items)
 stages.update(out['stages'])
 m = out['metrics']
 cols = ('auroc', 'ap', 'f1', 'precision', 'recall')
 table = pd.DataFrame({k: {**{x: v['test'][x] for x in cols}, 'auroc_ci': v['test']['auroc_ci'], **v['n_train']}
                       for k, v in m['scenarios'].items()}).T
 display(table)
-display(pd.DataFrame(m['deltas']).T.assign(holm=pd.Series(m['holm'])))
-print('Analyse principale pré-déclarée (Δ test de chaque run vs real_only) :')
+print('Question principale (pré-déclarée) : real_plus_<f> vs real_only / copypaste / augment')
+display(pd.DataFrame(m['contrasts']).T.assign(holm=pd.Series(m['holm'])))
+display(pd.DataFrame(m['deltas']).T)
+print('Analyse par run (Δ test de chaque run vs real_only, IC bootstrap joint) :')
 display(pd.DataFrame(m['run_level']).T)
 print('Diagnostic de raccourci (AUROC normales synthétiques vs réelles, ~0.5 = pas de raccourci) :', m['shortcut'])
 print('Modèle servi (choisi sur val) :', m['served_scenario'])
@@ -218,7 +215,7 @@ P.save_bench(paths, stages); sync()
 
 md("## 9. Qualité des images synthétiques, réussites et échecs")
 code("""
-quality = P.stage_quality(paths, feats, study)
+quality = P.stage_quality(paths, feats, study, grid)
 display(pd.DataFrame(quality).T)
 ex = read_json(paths.results / 'examples.json')
 for kind in ('true_positives', 'false_negatives', 'false_positives'):
@@ -231,7 +228,7 @@ center = feats['train_global'].mean(0)
 def unit(x):
     x = x - center
     return x / np.linalg.norm(x, axis=1, keepdims=True)
-for fam, sel in study['selection'].items():
+for fam, sel in ((f, s) for f, s in study['selection'].items() if f in grid.families):
     idx = [i for k in sel['run_keys'] for i in study['groups'][k]]
     sim = (unit(feats['synth_global'][idx]) @ unit(feats['train_defect_global']).T).max(1)
     pick = list(np.argsort(-sim)[:4]) + list(np.argsort(sim)[:4])

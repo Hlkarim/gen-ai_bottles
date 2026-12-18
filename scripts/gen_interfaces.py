@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 MODULES = ["config", "data", "augment", "generate_diffusion", "generate_vae", "features", "detect", "evaluate",
-           "quality", "pipeline", "report_assistant"]
+           "quality", "pipeline", "analysis", "report_assistant"]
 
 SCHEMAS = """
 ## Schémas des résultats (`results/`)

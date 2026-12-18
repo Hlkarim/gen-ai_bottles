@@ -1,45 +1,35 @@
-"""End-to-end experiment: splits -> generation -> features -> study (val) -> test -> report inputs.
+"""End-to-end experiment: splits -> generation -> features -> study (val). Test-side stages live in
+:mod:`src.analysis` and are re-exported here, so the notebook only imports ``src.pipeline``.
 
-Called step by step from the Colab notebook. Every stage writes JSON under ``results/``.
-Selection (generation setting, threshold, served model) uses ``val`` only: :func:`stage_study`
-receives a view of the features without any ``test_*`` array. ``test`` is read once, in
-:func:`stage_evaluate`, which writes a lock file and refuses a second run unless ``force=True``.
+Every generation run is cached in ``results/runs/<run>.json`` as soon as it finishes: after a Colab
+disconnect, calling the same stage again skips completed runs. Selection (setting, threshold, served
+model) uses ``val`` only; :func:`stage_study` receives a view of the features without any ``test_*``.
 """
 
 from __future__ import annotations
 
-import hashlib
 import itertools
-import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 
-from src.config import (
-    FEATURE_SIZE,
-    NON_INFERIORITY_MARGIN,
-    SEED,
-    ProjectPaths,
-    env_info,
-    read_json,
-    set_seed,
-    write_json,
-)
-from src.data import Record, load_image, load_splits, make_splits, records, save_splits
+from src.config import FEATURE_SIZE, SEED, ProjectPaths, read_json, set_seed, write_json
+from src.data import Record, assert_no_test, load_image, load_splits, make_splits, records, save_splits
 
 SCENARIO_BASE = "real_only"
 RUN_SEED_STRIDE = 10_000  # per-image seeds of run s are s*stride + i: no overlap between runs
-CONTROL_SEED = 900_000  # synthetic-normal controls and copy-paste/augment baselines
-LOCK_NAME = ".test_lock.json"
+CONTROL_SEED = 900_000  # synthetic-normal controls
+BASELINES = ("copypaste", "augment")
 
 
 @dataclass
 class StudyGrid:
     """Generation parameters explored on ``val`` (spec G3): every setting at every seed."""
 
-    n_per_run: int = 20
-    diffusion_steps: tuple[int, ...] = (15, 30, 50)
+    n_per_run: int = 15
+    diffusion_steps: tuple[int, ...] = (10, 20, 40)
     diffusion_strengths: tuple[float, ...] = (0.6, 0.8, 1.0)
     vae_temperatures: tuple[float, ...] = (0.5, 1.0, 1.5)
     seeds: tuple[int, ...] = (0, 1, 2)
@@ -51,24 +41,25 @@ class StudyGrid:
                 {"steps": s, "strength": f}
                 for s, f in itertools.product(self.diffusion_steps, self.diffusion_strengths)
             ]
-        return [{"temperature": t} for t in self.vae_temperatures]
+        if family == "vae":
+            return [{"temperature": t} for t in self.vae_temperatures]
+        return [{}]  # baselines have no parameter
 
     def runs(self, family: str) -> list[dict]:
         return [{**s, "seed": seed} for s in self.settings(family) for seed in self.seeds]
 
-    def control_setting(self, family: str) -> dict:
-        """Middle setting, used for the synthetic-normal control set."""
-        settings = self.settings(family)
-        return settings[len(settings) // 2]
-
     @property
     def n_baseline(self) -> int:
-        """Size of one selected synthetic set (all seeds of a setting) and of each baseline set."""
+        """Size of one selected synthetic set (all seeds of a setting) = size of each baseline set."""
         return self.n_per_run * len(self.seeds)
 
 
 def run_key(family: str, params: dict) -> str:
     return family + "|" + "|".join(f"{k}={params[k]}" for k in sorted(params))
+
+
+def control_key(family: str, setting: dict) -> str:
+    return run_key(family, {**setting, "control": 1})
 
 
 def _folder(key: str) -> str:
@@ -77,6 +68,33 @@ def _folder(key: str) -> str:
 
 def _out(paths: ProjectPaths, key: str) -> Path:
     return paths.synthetic / key.split("|")[0] / _folder(key)
+
+
+def _inputs(paths: ProjectPaths, splits: dict) -> tuple[list[Record], list[Record]]:
+    """Generation inputs (train normals, train_defect + masks), checked by the leakage guard (D3)
+    at stage level, so the guard also runs when every run is restored from the cache."""
+    normals, defects = records(splits, split="train"), records(splits, split="train_defect")
+    files = [r.path for r in normals] + [r.path for r in defects] + [r.mask for r in defects if r.mask]
+    assert_no_test(files, splits, paths.category_root)
+    return normals, defects
+
+
+def _cached(
+    paths: ProjectPaths, key: str, n: int, make: Callable[[], list[dict]], splits: dict | None = None
+) -> list[dict]:
+    """Return the run's items from ``results/runs/`` when complete on disk, else generate and cache.
+    Cached items are re-checked: none of their sources may be a test image (D3)."""
+    cache = paths.results / "runs" / f"{_folder(key)}.json"
+    if cache.exists():
+        items = read_json(cache)["items"]
+        if len(items) == n and all((paths.root / it["path"]).exists() for it in items):
+            if splits is not None:
+                srcs = {paths.root / it[k] for it in items for k in ("source_normal", "source_defect")}
+                assert_no_test(sorted(srcs), splits, paths.category_root)
+            return items
+    items = make()
+    write_json(cache, {"run_key": key, "items": items})
+    return items
 
 
 # ---------------------------------------------------------------- stage 1: splits
@@ -90,39 +108,71 @@ def stage_splits(paths: ProjectPaths, force: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------- stage 2: generation
+def _load_or_train_vae(paths: ProjectPaths, splits: dict, cfg, device: str):
+    import torch
+
+    from src.generate_vae import ConvVAE, train_vae
+
+    weights = paths.models / "vae.pt"
+    if weights.exists():
+        state = torch.load(weights, map_location=device, weights_only=True)
+        vae = ConvVAE(size=cfg.size, latent_dim=cfg.latent_dim).to(device)
+        vae.load_state_dict(state["state_dict"])
+        return vae.eval(), state["history"]
+    vae, history = train_vae(
+        records(splits, split="train"),
+        records(splits, split="train_defect"),
+        paths.category_root,
+        cfg,
+        splits,
+        device,
+        SEED,
+    )
+    weights.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"state_dict": vae.state_dict(), "history": [float(h) for h in history]}, weights)
+    return vae, history
+
+
 def stage_generate_vae(
     paths: ProjectPaths, splits: dict, grid: StudyGrid, device: str, vae_cfg=None
 ) -> tuple[list[dict], list[float]]:
-    from src.generate_vae import VAEConfig, generate_vae_defects, generate_vae_normals, train_vae
+    from src.generate_vae import VAEConfig, generate_vae_defects, generate_vae_normals
 
     cfg = vae_cfg or VAEConfig()
-    normals, defects = records(splits, split="train"), records(splits, split="train_defect")
-    vae, history = train_vae(normals, defects, paths.category_root, cfg, splits, device, SEED)
+    vae, history = _load_or_train_vae(paths, splits, cfg, device)
+    normals, defects = _inputs(paths, splits)
+    cat = paths.category_root
     items: list[dict] = []
-    for params in grid.runs("vae"):
-        key = run_key("vae", params)
-        items += generate_vae_defects(
-            vae,
-            normals,
-            defects,
-            paths.category_root,
+    for p in grid.runs("vae"):
+        key = run_key("vae", p)
+        items += _cached(
+            paths,
+            key,
             grid.n_per_run,
-            params["temperature"],
-            RUN_SEED_STRIDE * params["seed"],
-            _out(paths, key),
-            splits,
-            device,
+            splits=splits,
+            make=lambda p=p, key=key: generate_vae_defects(
+                vae,
+                normals,
+                defects,
+                cat,
+                grid.n_per_run,
+                p["temperature"],
+                RUN_SEED_STRIDE * p["seed"],
+                _out(paths, key),
+                splits,
+                device,
+            ),
         )
-    items += generate_vae_normals(
-        vae,
-        normals,
-        defects,
-        paths.category_root,
+    # VAE normals use z = mu: independent of the temperature, so one control set serves every setting
+    key = control_key("vae", {})
+    items += _cached(
+        paths,
+        key,
         grid.n_baseline,
-        CONTROL_SEED,
-        _out(paths, "vae|control"),
-        splits,
-        device,
+        splits=splits,
+        make=lambda: generate_vae_normals(
+            vae, normals, defects, cat, grid.n_baseline, CONTROL_SEED, _out(paths, key), splits, device
+        ),
     )
     return items, history
 
@@ -130,6 +180,7 @@ def stage_generate_vae(
 def stage_generate_diffusion(
     paths: ProjectPaths, splits: dict, grid: StudyGrid, device: str, base_cfg=None, pipe=None
 ) -> list[dict]:
+    """Every setting x seed, plus one synthetic-normal control set per setting (same artefacts)."""
     from src.generate_diffusion import (
         DiffusionConfig,
         generate_diffusion_defects,
@@ -138,60 +189,106 @@ def stage_generate_diffusion(
     )
 
     base = base_cfg or DiffusionConfig()
-    pipe = pipe or load_pipeline(base.model_id, device)
-    normals, defects = records(splits, split="train"), records(splits, split="train_defect")
+    normals, defects = _inputs(paths, splits)
+    cat = paths.category_root
+    holder = {"pipe": pipe}
+
+    def get_pipe():  # loaded only if at least one run is missing
+        if holder["pipe"] is None:
+            holder["pipe"] = load_pipeline(base.model_id, device)
+        return holder["pipe"]
+
+    def cfg_for(s: dict):
+        return DiffusionConfig(**{**asdict(base), "steps": s["steps"], "strength": s["strength"]})
+
     items: list[dict] = []
-    for params in grid.runs("diffusion"):
-        cfg = DiffusionConfig(**{**asdict(base), "steps": params["steps"], "strength": params["strength"]})
-        key = run_key("diffusion", params)
-        items += generate_diffusion_defects(
-            pipe,
-            normals,
-            defects,
-            paths.category_root,
+    for p in grid.runs("diffusion"):
+        key = run_key("diffusion", p)
+        items += _cached(
+            paths,
+            key,
             grid.n_per_run,
-            cfg,
-            RUN_SEED_STRIDE * params["seed"],
-            _out(paths, key),
-            splits,
-            device=device,
+            splits=splits,
+            make=lambda p=p, key=key: generate_diffusion_defects(
+                get_pipe(),
+                normals,
+                defects,
+                cat,
+                grid.n_per_run,
+                cfg_for(p),
+                RUN_SEED_STRIDE * p["seed"],
+                _out(paths, key),
+                splits,
+                device=device,
+            ),
         )
-    mid = grid.control_setting("diffusion")
-    cfg = DiffusionConfig(**{**asdict(base), **mid})
-    items += generate_diffusion_normals(
-        pipe,
-        normals,
-        defects,
-        paths.category_root,
-        grid.n_baseline,
-        cfg,
-        CONTROL_SEED,
-        _out(paths, "diffusion|control"),
-        splits,
-        device=device,
-    )
+    for s in grid.settings("diffusion"):
+        key = control_key("diffusion", s)
+        items += _cached(
+            paths,
+            key,
+            grid.n_per_run,
+            splits=splits,
+            make=lambda s=s, key=key: generate_diffusion_normals(
+                get_pipe(),
+                normals,
+                defects,
+                cat,
+                grid.n_per_run,
+                cfg_for(s),
+                CONTROL_SEED,
+                _out(paths, key),
+                splits,
+                device=device,
+            ),
+        )
     return items
 
 
 def stage_generate_baselines(paths: ProjectPaths, splits: dict, grid: StudyGrid) -> list[dict]:
-    """Cheap, non-generative baselines of the same size as a selected synthetic set."""
+    """Copy-paste and augmentation, with the same seeds and run sizes as the generative families."""
     from src.augment import generate_augment_defects, generate_copypaste_defects
 
-    normals, defects = records(splits, split="train"), records(splits, split="train_defect")
-    cat, n = paths.category_root, grid.n_baseline
-    return generate_copypaste_defects(
-        normals, defects, cat, n, CONTROL_SEED, _out(paths, "copypaste|main"), splits
-    ) + generate_augment_defects(defects, cat, n, CONTROL_SEED, _out(paths, "augment|main"), splits)
+    normals, defects = _inputs(paths, splits)
+    cat = paths.category_root
+    items: list[dict] = []
+    for p in grid.runs("copypaste"):
+        key = run_key("copypaste", p)
+        items += _cached(
+            paths,
+            key,
+            grid.n_per_run,
+            splits=splits,
+            make=lambda p=p, key=key: generate_copypaste_defects(
+                normals, defects, cat, grid.n_per_run, RUN_SEED_STRIDE * p["seed"], _out(paths, key), splits
+            ),
+        )
+    for p in grid.runs("augment"):
+        key = run_key("augment", p)
+        items += _cached(
+            paths,
+            key,
+            grid.n_per_run,
+            splits=splits,
+            make=lambda p=p, key=key: generate_augment_defects(
+                defects, cat, grid.n_per_run, RUN_SEED_STRIDE * p["seed"], _out(paths, key), splits
+            ),
+        )
+    return items
 
 
 def save_manifest(paths: ProjectPaths, items: list[dict]) -> Path:
     return write_json(paths.results / "synthetic_manifest.json", {"items": items})
 
 
+def all_families(grid: StudyGrid) -> tuple[str, ...]:
+    return (*grid.families, *BASELINES)
+
+
 def group_runs(items: list[dict], grid: StudyGrid) -> dict[str, list[int]]:
     """Map run key -> item indices, from the folder each run was written to."""
-    keys = [run_key(f, p) for f in grid.families for p in grid.runs(f)]
-    keys += [f"{f}|control" for f in grid.families] + ["copypaste|main", "augment|main"]
+    keys = [run_key(f, p) for f in all_families(grid) for p in grid.runs(f)]
+    keys += [control_key("diffusion", s) for s in grid.settings("diffusion")] + [control_key("vae", {})]
     groups: dict[str, list[int]] = {}
     for key in keys:
         tag = f"/{_folder(key)}/"
@@ -233,8 +330,10 @@ def val_view(feats: dict) -> dict:
     return {k: v for k, v in feats.items() if not k.startswith("test_")}
 
 
-# ---------------------------------------------------------------- training helpers
-def _fit(feats: dict, pos: list[int] | None = None, neg: list[int] | None = None, use_real: bool = True):
+# ---------------------------------------------------------------- training helper
+def fit_supervised(
+    feats: dict, pos: list[int] | None = None, neg: list[int] | None = None, use_real: bool = True
+):
     """Logistic regression on train normals (+ real k-shot defects) (+ synthetic pos/neg)."""
     from src.detect import SupervisedDetector
 
@@ -255,10 +354,15 @@ def _fit(feats: dict, pos: list[int] | None = None, neg: list[int] | None = None
     return SupervisedDetector(seed=SEED).fit(np.concatenate(xs), np.concatenate(ys)), n_train
 
 
-def _auroc(y: np.ndarray, s: np.ndarray) -> float:
+def _fit(feats: dict, *args, **kwargs):
+    """Indirection kept so tests can spy on every fit made by the study."""
+    return fit_supervised(feats, *args, **kwargs)
+
+
+def auroc(y: np.ndarray, s: np.ndarray) -> float:
     from sklearn.metrics import roc_auc_score
 
-    return float(roc_auc_score(y, s)) if len(set(y.tolist())) == 2 else float("nan")
+    return float(roc_auc_score(y, s)) if len(set(np.asarray(y).tolist())) == 2 else float("nan")
 
 
 # ---------------------------------------------------------------- stage 4: study on val
@@ -268,15 +372,16 @@ def stage_study(paths: ProjectPaths, feats: dict, items: list[dict], grid: Study
 
     fv = val_view(feats)
     groups = group_runs(items, grid)
-    base_val = _auroc(fv["val_y"], _fit(fv)[0].score(fv["val_global"]))
+    base_val = auroc(fv["val_y"], _fit(fv)[0].score(fv["val_global"]))
     runs = []
-    for fam in grid.families:
+    for fam in all_families(grid):
         for params in grid.runs(fam):
             key = run_key(fam, params)
             if key not in groups:
                 continue
             s_val = _fit(fv, groups[key])[0].score(fv["val_global"])
-            auroc = _auroc(fv["val_y"], s_val)
+            auc = auroc(fv["val_y"], s_val)
+            eff = int(params["steps"] * params["strength"]) if fam == "diffusion" else None
             runs.append(
                 {
                     "family": fam,
@@ -284,18 +389,16 @@ def stage_study(paths: ProjectPaths, feats: dict, items: list[dict], grid: Study
                     "strength": params.get("strength"),
                     "temperature": params.get("temperature"),
                     "seed": params["seed"],
-                    "effective_steps": int(params["steps"] * params["strength"])
-                    if fam == "diffusion"
-                    else None,
-                    "val_auroc": auroc,
+                    "effective_steps": eff,
+                    "val_auroc": auc,
                     "val_ap": float(average_precision_score(fv["val_y"], s_val)),
-                    "val_delta": auroc - base_val,
+                    "val_delta": auc - base_val,
                     "n": len(groups[key]),
                     "run_key": key,
                 }
             )
     settings, selection = [], {}
-    for fam in grid.families:
+    for fam in all_families(grid):
         for setting in grid.settings(fam):
             rs = [r for r in runs if r["family"] == fam and all(r[k] == v for k, v in setting.items())]
             if not rs:
@@ -324,6 +427,8 @@ def stage_study(paths: ProjectPaths, feats: dict, items: list[dict], grid: Study
         "settings": settings,
         "selection": selection,
         "baseline_val_auroc": base_val,
+        "val_n_pos": int(fv["val_y"].sum()),
+        "val_n_neg": int((fv["val_y"] == 0).sum()),
         "groups": groups,
     }
     write_json(paths.results / "study.json", study)
@@ -335,228 +440,20 @@ def load_study(paths: ProjectPaths) -> dict:
     return read_json(paths.results / "study.json")
 
 
-# ---------------------------------------------------------------- stage 5: final test (once)
-def _scenario_sets(study: dict) -> dict[str, dict]:
-    groups, out = study["groups"], {}
-    for fam, sel in study["selection"].items():
-        pos = [i for k in sel["run_keys"] for i in groups[k]]
-        out[f"real_plus_{fam}"] = {"pos": pos}
-        out[f"synth_only_{fam}"] = {"pos": pos, "use_real": False}
-        if f"{fam}|control" in groups:
-            out[f"real_plus_{fam}_ctrl"] = {"pos": pos, "neg": groups[f"{fam}|control"]}
-    for base in ("copypaste", "augment"):
-        if f"{base}|main" in groups:
-            out[f"real_plus_{base}"] = {"pos": groups[f"{base}|main"]}
-    return out
-
-
-def _shortcut(feats: dict, ctrl: list[int], seed: int = SEED) -> float:
-    """CV AUROC of synthetic normals vs real train normals (train side only); ~0.5 = no shortcut."""
-    from sklearn.model_selection import StratifiedKFold, cross_val_predict
-
-    from src.detect import SupervisedDetector
-
-    x = np.concatenate([feats["train_global"], feats["synth_global"][ctrl]])
-    y = np.r_[np.zeros(len(feats["train_global"]), int), np.ones(len(ctrl), int)]
-    cv = StratifiedKFold(5, shuffle=True, random_state=seed)
-    proba = cross_val_predict(SupervisedDetector(seed=seed).pipe, x, y, cv=cv, method="predict_proba")[:, 1]
-    return _auroc(y, proba)
-
-
-def stage_evaluate(
-    paths: ProjectPaths,
-    splits: dict,
-    feats: dict,
-    study: dict,
-    grid: StudyGrid,
-    n_boot: int = 1000,
-    device: str = "cpu",
-    force: bool = False,
-) -> dict:
-    """Fit every scenario, fix thresholds on val, evaluate ONCE on test, save the served model."""
-    from src.detect import PatchCoreLite, save_bundle
-    from src.evaluate import (
-        Bench,
-        bootstrap_ci,
-        choose_threshold,
-        compute_metrics,
-        holm,
-        paired_bootstrap_delta,
-    )
-
-    lock = paths.results / LOCK_NAME
-    if lock.exists() and not force:
-        raise RuntimeError(f"Test set already evaluated ({lock}). Re-running would allow test-set tuning.")
-    fitted, stages = {}, {}
-    with Bench("patchcore") as b:
-        fitted["patchcore"] = (
-            PatchCoreLite(seed=SEED, device=device).fit(feats["train_patch"]),
-            "patchcore",
-            {"normal": len(feats["train_patch"]), "real_defect": 0, "synthetic": 0, "synthetic_normal": 0},
-        )
-    stages["fit_patchcore"] = b.result
-    with Bench("supervised") as b:
-        base_model, base_n = _fit(feats)
-        fitted[SCENARIO_BASE] = (base_model, "supervised", base_n)
-        for name, spec in _scenario_sets(study).items():
-            model, n_train = _fit(feats, spec.get("pos"), spec.get("neg"), spec.get("use_real", True))
-            fitted[name] = (model, "supervised", n_train)
-    stages["fit_supervised"] = b.result
-
-    def score(model, kind: str, split: str) -> np.ndarray:
-        return model.score(feats[f"{split}_patch"] if kind == "patchcore" else feats[f"{split}_global"])
-
-    scenarios, test_scores = {}, {}
-    y_val, y_test = feats["val_y"], feats["test_y"]
-    for name, (model, kind, n_train) in fitted.items():
-        s_val, s_test = score(model, kind, "val"), score(model, kind, "test")
-        thr = choose_threshold(y_val, s_val)
-        test_m = compute_metrics(y_test, s_test, thr)
-        test_m["auroc_ci"] = list(bootstrap_ci(y_test, s_test, "auroc", n_boot, SEED))
-        scenarios[name] = {
-            "kind": kind,
-            "n_train": n_train,
-            "threshold": thr,
-            "val": compute_metrics(y_val, s_val, thr),
-            "test": test_m,
-        }
-        test_scores[name] = s_test
-    deltas = {
-        n: paired_bootstrap_delta(y_test, test_scores[SCENARIO_BASE], s, n_boot, SEED)
-        for n, s in test_scores.items()
-        if n != SCENARIO_BASE
-    }
-    two_sided = {
-        n: min(1.0, 2 * min(d["p_le_0"], 1 - d["p_le_0"]))
-        for n, d in deltas.items()
-        if d.get("p_le_0") is not None and d["p_le_0"] == d["p_le_0"]
-    }
-
-    # pre-declared primary analysis: test delta of EVERY generation run (not only the selected one)
-    base_test = _auroc(y_test, test_scores[SCENARIO_BASE])
-    run_level = {}
-    for fam in grid.families:
-        ds = np.array(
-            [
-                _auroc(y_test, _fit(feats, study["groups"][k])[0].score(feats["test_global"])) - base_test
-                for k in (run_key(fam, p) for p in grid.runs(fam))
-                if k in study["groups"]
-            ]
-        )
-        if len(ds):
-            run_level[fam] = {
-                "n_runs": len(ds),
-                "mean_delta": float(ds.mean()),
-                "sd_delta": float(ds.std(ddof=1)) if len(ds) > 1 else 0.0,
-                "min_delta": float(ds.min()),
-                "max_delta": float(ds.max()),
-                "frac_runs_positive": float((ds > 0).mean()),
-            }
-    shortcut = {
-        fam: {"auroc": _shortcut(feats, study["groups"][f"{fam}|control"])}
-        for fam in grid.families
-        if f"{fam}|control" in study["groups"]
-    }
-
-    served = max(scenarios, key=lambda k: (scenarios[k]["val"]["auroc"] or 0, scenarios[k]["val"]["ap"] or 0))
-    model, kind, _ = fitted[served]
-    paths.models.mkdir(parents=True, exist_ok=True)
-    bundle = save_bundle(
-        paths.models / "detector.joblib",
-        kind=kind,
-        model=model,
-        threshold=scenarios[served]["threshold"],
-        scenario=served,
-        feature_size=FEATURE_SIZE,
-        meta={"selected_on": "val", "val_auroc": scenarios[served]["val"]["auroc"]},
-    )
-    Path(str(bundle) + ".sha256").write_text(hashlib.sha256(Path(bundle).read_bytes()).hexdigest() + "\n")
-
-    write_json(
-        paths.results / "examples.json",
-        {"scenario": served, **_examples(splits, test_scores[served], scenarios[served]["threshold"])},
-    )
-    public_sel = {f: {k: v for k, v in s.items() if k != "run_keys"} for f, s in study["selection"].items()}
-    metrics = {
-        "scenarios": scenarios,
-        "deltas": deltas,
-        "holm": holm(two_sided) if two_sided else {},
-        "run_level": run_level,
-        "shortcut": shortcut,
-        "margin": NON_INFERIORITY_MARGIN,
-        "threshold_rule": "youden_midpoint_on_val",
-        "selection": public_sel,
-        "served_scenario": served,
-        "split_fingerprint": splits["meta"]["fingerprint"],
-        "n_by_split": splits["meta"]["n_by_split"],
-    }
-    write_json(paths.results / "metrics.json", metrics)
-    selection_hash = hashlib.sha256(json.dumps(public_sel, sort_keys=True, default=str).encode()).hexdigest()
-    write_json(lock, {"selection_sha256": selection_hash, "forced": force})
-    return {"metrics": metrics, "stages": stages}
-
-
-def _examples(splits: dict, s_test: np.ndarray, thr: float, k: int = 4) -> dict:
-    """Highest-scoring false positives, lowest-scoring false negatives, best true positives."""
-    recs = records(splits, split="test")
-    y = np.array([r.label for r in recs])
-    pred = s_test >= thr
-
-    def rows(order, keep) -> list[dict]:
-        idx = [i for i in order if keep(i)][:k]
-        return [{"path": recs[i].path, "defect": recs[i].defect, "score": float(s_test[i])} for i in idx]
-
-    return {
-        "false_positives": rows(np.argsort(-s_test), lambda i: pred[i] and y[i] == 0),
-        "false_negatives": rows(np.argsort(s_test), lambda i: not pred[i] and y[i] == 1),
-        "true_positives": rows(np.argsort(-s_test), lambda i: pred[i] and y[i] == 1),
-    }
-
-
-# ---------------------------------------------------------------- stage 6: quality + bench
-def stage_quality(paths: ProjectPaths, feats: dict, study: dict) -> dict:
-    """Quality of each selected synthetic set and of the baselines (spec Q1-Q3), centred embeddings."""
-    from src.quality import calibrated_threshold, quality_report
-
-    center = feats["train_global"].mean(0)
-    thr = calibrated_threshold(feats["train_global"], feats["train_global"], center=center, q=0.99)
-    sets = {
-        fam: [i for k in sel["run_keys"] for i in study["groups"][k]]
-        for fam, sel in study["selection"].items()
-    }
-    sets.update(
-        {b: study["groups"][f"{b}|main"] for b in ("copypaste", "augment") if f"{b}|main" in study["groups"]}
-    )
-    out = {
-        name: {
-            **quality_report(
-                feats["synth_global"][idx],
-                feats["train_defect_global"],
-                feats["synth_source_global"][idx],
-                center=center,
-                thr=thr,
-            ),
-            "memorization_threshold": thr,
-        }
-        for name, idx in sets.items()
-    }
-    write_json(paths.results / "quality.json", out)
-    return out
-
-
-def save_bench(paths: ProjectPaths, stages: dict) -> Path:
-    bench_path = paths.results / "bench.json"
-    old = read_json(bench_path).get("stages", {}) if bench_path.exists() else {}
-    return write_json(bench_path, {"env": env_info(), "stages": {**old, **stages}})
-
-
 def seed_everything() -> None:
     set_seed(SEED)
 
 
+# test-side stages (kept in a separate module for size); re-exported for the notebook
+from src.analysis import save_bench, stage_evaluate, stage_quality  # noqa: E402
+
 __all__ = [
     "Record",
     "StudyGrid",
+    "all_families",
+    "auroc",
+    "control_key",
+    "fit_supervised",
     "group_runs",
     "load_study",
     "run_key",

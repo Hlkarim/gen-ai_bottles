@@ -33,8 +33,11 @@ Version 2 : intègre la première revue (ML, sécurité, code, tests) — voir `
   `real_plus_augment` (même nombre d'images que l'ensemble synthétique sélectionné).
 - **E3** Métriques sur le même `test` réel : AUROC, AP, F1, précision, rappel (seuil de Youden fixé sur `val`),
   IC 95 % par bootstrap stratifié, différence appariée d'AUROC vs `real_only`, correction de Holm.
-  Analyse principale pré-déclarée : Δ AUROC test de chaque run de génération (moyenne, ET, min, max).
-  Diagnostic de raccourci : AUROC (validation croisée, côté entraînement) entre normales synthétiques et réelles.
+  **Question principale pré-déclarée** : contrastes appariés `real_plus_<f>` vs `real_only`, vs
+  `real_plus_copypaste` et vs `real_plus_augment` (Holm sur ces 6) ; le gain n'est attribuable au modèle
+  génératif que s'il bat aussi les deux baselines. Analyse par run : Δ AUROC test de chaque run avec IC
+  bootstrap joint de la moyenne par famille. Diagnostic de raccourci : AUROC en validation croisée groupée
+  par image source (GroupKFold) entre normales synthétiques (réglage retenu) et normales réelles.
 - **E4** Durée, RAM, VRAM et matériel enregistrés dans `results/bench.json`.
 
 ## Qualité des images synthétiques (embeddings centrés sur la moyenne des normales d'entraînement)

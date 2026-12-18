@@ -69,7 +69,7 @@ def test_report_verifies_clean(tmp_path):
     assert "0.912⟦metrics.scenarios.real_only.test.auroc⟧" in md
     assert "⟦metrics.scenarios.real_only.test.auroc_ci.0⟧" in md
     assert verify_report(md, res) == []
-    for n in range(1, 12):
+    for n in range(1, 13):
         assert f"## {n}. " in md
 
 
@@ -116,7 +116,7 @@ def test_bare_number_in_headings_and_other_sections_ok(tmp_path):
 )
 def test_conclusion_rule(tmp_path, ci, expected):
     res = make_results(tmp_path, diff=ci, vae=ci)
-    concl = build_report(res).split("## 10.")[1].split("## 11.")[0]
+    concl = build_report(res).split("## 11.")[1].split("## 12.")[0]
     assert concl.count(expected) == 2
     if expected.startswith("non concluant"):
         assert "trop large pour conclure" in concl
@@ -124,14 +124,14 @@ def test_conclusion_rule(tmp_path, ci, expected):
 
 def test_conclusion_mixed_families(tmp_path):
     md = build_report(make_results(tmp_path))
-    concl = md.split("## 10.")[1]
+    concl = md.split("## 11.")[1]
     assert "Famille `diffusion` : amélioration significative" in concl
     assert "Famille `vae` : effet négligeable démontré" in concl  # (-0.03, 0.04) inside +-0.05
 
 
 def test_conclusion_uses_margin_from_metrics(tmp_path):
     res = make_results(tmp_path, diff=(-0.02, 0.04), vae=(-0.02, 0.04), metrics_extra={"margin": 0.03})
-    concl = build_report(res).split("## 10.")[1]
+    concl = build_report(res).split("## 11.")[1]
     assert "0.030⟦metrics.margin⟧" in concl and "non concluant" in concl
     assert verify_report(build_report(res), res) == []
 
@@ -199,8 +199,8 @@ def test_run_level_and_shortcut_blocks(tmp_path):  # R2
     assert "8⟦metrics.run_level.diffusion.n_runs⟧" in md
     assert "0.750⟦metrics.run_level.diffusion.frac_runs_positive⟧" in md
     assert "0.930⟦metrics.shortcut.diffusion.auroc⟧" in md
-    assert "raccourci probable" in md.split("## 7.")[1].split("## 8.")[0]
-    concl = md.split("## 10.")[1]
+    assert "raccourci probable" in md.split("## 8.")[1].split("## 9.")[0]
+    concl = md.split("## 11.")[1]
     assert "raccourci probable" in concl and "`vae` : AUROC" not in concl
     assert verify_report(md, res) == []
 
@@ -210,7 +210,7 @@ def test_copypaste_side_by_side(tmp_path):  # R2
     data = json.loads((res / "metrics.json").read_text())
     data["deltas"]["real_plus_copypaste"] = {"delta": 0.01, "ci_low": -0.01, "ci_high": 0.03, "p_le_0": 0.2}
     (res / "metrics.json").write_text(json.dumps(data))
-    concl = build_report(res).split("## 10.")[1]
+    concl = build_report(res).split("## 11.")[1]
     assert "face au copier-coller" in concl and "⟦metrics.deltas.real_plus_copypaste.delta⟧" in concl
 
 
@@ -221,7 +221,7 @@ def test_selection_shown_even_with_ties(tmp_path):  # R2
     runs = [{"family": "diffusion", "seed": s, "steps": 20, "strength": 0.8, "temperature": None,
              "val_auroc": 0.8, "val_ap": 0.7, "n": 30} for s in (1, 2)]
     res = make_results(tmp_path, study_extra={"selection": sel, "runs": runs})
-    sec6 = build_report(res).split("## 6.")[1].split("## 7.")[0]
+    sec6 = build_report(res).split("## 7.")[1].split("## 8.")[0]
     assert "⟦study.selection.diffusion.seed⟧" in sec6
     assert "⟦study.selection.diffusion.val_auroc_sd⟧" in sec6
     assert "⟦study.selection.diffusion.effective_steps⟧" in sec6
@@ -263,7 +263,7 @@ def test_verify_flags_nan_tag(tmp_path):  # R2
 
 def test_limits_mention_new_limits(tmp_path):  # R1
     md = build_report(make_results(tmp_path))
-    lim = md.split("## 9.")[1].split("## 10.")[0]
+    lim = md.split("## 10.")[1].split("## 11.")[0]
     for word in ("k-shot", "PatchCore", "dilu", "fp16", "intervalles"):
         assert word in lim
 
@@ -272,3 +272,81 @@ def test_validate_report_writes_atomically_no_temp_left(tmp_path):  # R3
     rep = tmp_path / "report"
     validate_report(rep, "Alice", "approved", report_md="x")
     assert sorted(p.name for p in rep.iterdir()) == ["report.md", "validation.json"]
+
+
+def _contrast(delta, lo, hi, a="x", b="y"):
+    return {"a": a, "b": b, "delta": delta, "ci_low": lo, "ci_high": hi, "p_le_0": 0.01,
+            "p_ge_0": 0.99, "p_two_sided": 0.02, "n_boot": 2000}
+
+
+def _contrasts(vs_real, vs_copy, vs_aug, fam="diffusion"):
+    p = f"real_plus_{fam}"
+    return {f"{p}_vs_real_only": _contrast(*vs_real, a=p, b="real_only"),
+            f"{p}_vs_real_plus_copypaste": _contrast(*vs_copy, a=p, b="real_plus_copypaste"),
+            f"{p}_vs_real_plus_augment": _contrast(*vs_aug, a=p, b="real_plus_augment")}
+
+
+GOOD, NULL = (0.04, 0.02, 0.06), (0.0, -0.02, 0.02)
+
+
+def _concl(tmp_path, vs_real, vs_copy, vs_aug):
+    extra = {"contrasts": _contrasts(vs_real, vs_copy, vs_aug)}
+    res = make_results(tmp_path, metrics_extra=extra)
+    md = build_report(res)
+    assert verify_report(md, res) == []
+    return md.split("## 11.")[1].split("## 12.")[0].split("Famille `vae`")[0]
+
+
+def test_contrasts_table_holm_and_verify(tmp_path):
+    c = _contrasts(GOOD, GOOD, GOOD)
+    names = list(c)
+    extra = {"contrasts": c, "primary_family": names[:2], "holm": {n: 0.03 for n in names}}
+    res = make_results(tmp_path, metrics_extra=extra)
+    md = build_report(res)
+    sec5 = md.split("## 5. Question principale")[1].split("## 6.")[0]
+    assert f"⟦metrics.contrasts.{names[0]}.p_two_sided⟧" in sec5
+    assert f"0.030⟦metrics.holm.{names[1]}⟧" in sec5
+    assert names[2] not in sec5 and "proxy bootstrap" in sec5
+    assert "⟦metrics.holm." not in md.split("## 6.")[1].split("## 7.")[0]
+    assert verify_report(md, res) == []
+
+
+def test_conclusion_attributable(tmp_path):
+    concl = _concl(tmp_path, GOOD, GOOD, GOOD)
+    assert "Le gain est attribuable au modèle génératif" in concl
+    assert "non attribuable" not in concl
+
+
+def test_conclusion_improvement_not_attributable(tmp_path):
+    concl = _concl(tmp_path, GOOD, GOOD, NULL)
+    assert "non attribuable au modèle génératif (une baseline simple fait aussi bien)" in concl
+
+
+def test_conclusion_no_improvement(tmp_path):
+    concl = _concl(tmp_path, NULL, GOOD, GOOD)
+    assert "attribuable" not in concl and "Famille `diffusion` : effet négligeable" in concl
+
+
+def test_run_level_ci_winners_curse_and_design(tmp_path):
+    rl = {"n_runs": 8, "mean_delta": 0.02, "ci_low": 0.0, "ci_high": 0.03, "sd_delta": 0.01,
+          "min_delta": -0.01, "max_delta": 0.05, "frac_runs_positive": 0.75,
+          "selected_setting_delta": 0.05}
+    design = {"n_boot": 2000, "bootstrap_seed": 7, "val_n_pos": 12, "val_n_neg": 20, "test_n_pos": 40,
+              "test_n_neg": 10, "shortcut_limit": 0.6, "device": "cuda",
+              "ctrl_setting": {"diffusion": {"steps": 20, "strength": 0.8}}}
+    sc = {"diffusion": {"auroc": 0.65, "measured_on": "val normales 12"}}
+    res = make_results(tmp_path, metrics_extra={"run_level": {"diffusion": rl}, "design": design,
+                                                "shortcut": sc})
+    md = build_report(res)
+    assert "⟦metrics.run_level.diffusion.ci_high⟧" in md
+    assert "⟦metrics.run_level.diffusion.selected_setting_delta⟧" in md
+    assert "Malédiction du vainqueur" in md
+    sec2 = md.split("## 2.")[1].split("## 3.")[0]
+    for k in ("val_n_pos", "test_n_neg", "n_boot", "bootstrap_seed", "ctrl_setting.diffusion.steps"):
+        assert f"⟦metrics.design.{k}⟧" in sec2
+    assert "`cuda`" in sec2
+    sec8 = md.split("## 8.")[1].split("## 9.")[0]
+    assert "`val normales 12`" in sec8 and "0.600⟦metrics.design.shortcut_limit⟧" in sec8
+    concl = md.split("## 11.")[1]
+    assert "raccourci probable" in concl and "IC larges : peu de normales au test" in concl
+    assert verify_report(md, res) == []

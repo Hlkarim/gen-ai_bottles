@@ -53,7 +53,12 @@
   (indépendant de la prévalence) au point milieu ; chaque réglage × 3 graines, sélection sur la moyenne ;
   analyse principale pré-déclarée sur tous les runs ; bootstrap stratifié apparié ; Holm ; marge de
   non-infériorité 0,05 ; test évalué une seule fois (verrou).
-- **Limites assumées** : un seul tirage k-shot ; test réduit (≈ 20 normales, ≈ 45 défauts) → IC larges.
+- **Question principale** (revue 2) : 6 contrastes pré-déclarés (chaque famille vs real_only, copypaste,
+  augment), p bilatéral par bootstrap (proxy) corrigé par Holm ; verdict par IC et marge. Baselines générées
+  avec les mêmes graines et la même taille que les familles génératives ; contrôles par réglage.
+- **Coût** : 9 réglages × 3 graines × 15 images + contrôles ≈ 1 h à 1 h 30 sur T4 ; reprise run par run.
+- **Limites assumées** : un seul tirage k-shot ; test réduit (20 normales, ≈ 36 défauts) → IC larges ;
+  p-values = proxy bootstrap sur le test seul (variance de génération non incluse).
 
 ## ADR-009 — Sécurité de l'application
 - **Décision** : octets magiques PNG/JPEG obligatoires, `Image.open(formats=...)`, limite 10 Mo (contrôle
