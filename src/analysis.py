@@ -218,7 +218,10 @@ def stage_evaluate(
                     }
     stages["statistics"] = b.result
 
-    served = max(scenarios, key=lambda k: (scenarios[k]["val"]["auroc"] or 0, scenarios[k]["val"]["ap"] or 0))
+    served = max(
+        scenarios,
+        key=lambda k: tuple(float(np.nan_to_num(scenarios[k]["val"][m] or 0.0)) for m in ("auroc", "ap")),
+    )
     model, kind, _ = fitted[served]
     paths.models.mkdir(parents=True, exist_ok=True)
     bundle = save_bundle(

@@ -19,6 +19,8 @@ spec.loader.exec_module(nbmod)
 
 N_PER_RUN = int(sys.argv[1]) if len(sys.argv) > 1 else 10
 bundle = ROOT / "dist" / "genai_quality_lab_bundle.zip"
+if not bundle.exists():
+    sys.exit("Run scripts/make_bundle.sh first: dist/genai_quality_lab_bundle.zip is missing")
 b64 = base64.b64encode(bundle.read_bytes()).decode()
 
 cells = list(nbmod.CELLS)
@@ -40,6 +42,7 @@ if not WORK.exists():
 print(sorted(p.name for p in BOTTLE.iterdir()))
 """)
 cells = [(k, s.replace("grid = P.StudyGrid()", "grid = P.StudyGrid(n_per_run=N_PER_RUN)")) for k, s in cells]
+assert any("StudyGrid(n_per_run=N_PER_RUN)" in s for _, s in cells), "grid cell not found: N_PER_RUN ignored"
 cells[0] = ("markdown", cells[0][1] + "\n\n> **Version autonome** : aucune connexion à Google Drive ; exécuter tout, "
             "puis récupérer `genai_results_light.zip` (téléchargé par la dernière cellule).")
 cells.append(("code", """# 13. Téléchargement des résultats (archive légère : JSON, modèle, rapport ; aucune image)

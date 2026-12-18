@@ -27,12 +27,20 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 ```
 
 ## 2. Exécution des expériences sur Colab
-1. Télécharger `bottle.tar.xz` depuis le site officiel MVTec AD (accepter la licence CC BY-NC-SA 4.0).
-2. `scripts/make_bundle.sh` → `dist/genai_quality_lab_bundle.zip` (code seul).
-3. Dans Google Drive : `MyDrive/GenAI_Quality_Lab/` ← le bundle + `bottle.tar.xz`.
-4. Ouvrir `notebooks/GenAI_Quality_Lab_Colab.ipynb` dans Colab, GPU **T4**, tout exécuter.
-5. Récupérer `MyDrive/GenAI_Quality_Lab/genai_results_light.zip`, l'extraire à la racine du projet
-   (`results/`, `models/`, `report/`, puis `splits.json` → `data/splits.json`).
+**Version autonome (utilisée pour les résultats de `results/`)** — aucune connexion à Google Drive :
+```bash
+scripts/make_bundle.sh && .venv/bin/python scripts/build_standalone.py 10
+```
+Ouvrir `dist/GenAI_Quality_Lab_Colab_standalone.ipynb` dans Colab (GPU **T4**), « Tout exécuter » (≈ 35 min).
+Le code est intégré au notebook ; les données viennent de la copie Hugging Face `foersben/mvtec-ad`
+(révision figée, effectifs vérifiés : 209 / 83 / 63) ; la dernière cellule télécharge `genai_results_light.zip`,
+à extraire à la racine (`results/`, `models/`, `report/`, puis `splits.json` → `data/splits.json`).
+
+**Version Drive** (reprise après déconnexion) : déposer le bundle (et, si possible, `bottle.tar.xz` du site
+officiel) dans `MyDrive/GenAI_Quality_Lab/`, ouvrir `notebooks/GenAI_Quality_Lab_Colab.ipynb`, tout exécuter.
+
+**Résultats** : `results/*.json` (run du 18/12/2026, voir `results/run_info.json`), rapport vérifié
+`report/report.md`, rapport technique `report/rapport_technique.md`.
 
 ## 3. Application
 ```bash

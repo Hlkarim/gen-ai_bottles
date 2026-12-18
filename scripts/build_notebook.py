@@ -130,7 +130,7 @@ sync()
 
 md("## 4. Grille d'étude : chaque réglage × chaque graine (reprise automatique)")
 code("""
-grid = P.StudyGrid()   # 9 réglages diffusion + 3 VAE, × 3 graines, 15 images par run
+grid = P.StudyGrid()   # 9 réglages diffusion + 3 VAE, × 3 graines, n_per_run images par run
 for fam in P.all_families(grid):
     print(fam, ':', len(grid.settings(fam)), 'réglage(s) ×', len(grid.seeds), 'graines =', len(grid.runs(fam)), 'runs')
 print('taille d’un ensemble sélectionné = taille de chaque baseline :', grid.n_baseline)

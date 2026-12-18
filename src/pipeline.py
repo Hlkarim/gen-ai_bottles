@@ -85,16 +85,32 @@ def _cached(
     """Return the run's items from ``results/runs/`` when complete on disk, else generate and cache.
     Cached items are re-checked: none of their sources may be a test image (D3)."""
     cache = paths.results / "runs" / f"{_folder(key)}.json"
+    config = _config_tag(paths, key)
     if cache.exists():
-        items = read_json(cache)["items"]
-        if len(items) == n and all((paths.root / it["path"]).exists() for it in items):
+        data = read_json(cache)
+        items = data["items"]
+        same_cfg = data.get("config", config) == config
+        if same_cfg and len(items) == n and all((paths.root / it["path"]).exists() for it in items):
             if splits is not None:
                 srcs = {paths.root / it[k] for it in items for k in ("source_normal", "source_defect")}
                 assert_no_test(sorted(srcs), splits, paths.category_root)
             return items
     items = make()
-    write_json(cache, {"run_key": key, "items": items})
+    write_json(cache, {"run_key": key, "config": config, "items": items})
     return items
+
+
+def _config_tag(paths: ProjectPaths, key: str) -> str:
+    """What a cached run depends on beyond its key: the generator code and, for VAE runs, the weights."""
+    import hashlib
+
+    parts = [key]
+    for mod in ("generate_diffusion", "generate_vae", "augment"):
+        src = Path(__file__).with_name(f"{mod}.py")
+        parts.append(hashlib.sha256(src.read_bytes()).hexdigest()[:12] if src.exists() else "-")
+    if key.startswith("vae|") and (paths.models / "vae.pt").exists():
+        parts.append(hashlib.sha256((paths.models / "vae.pt").read_bytes()).hexdigest()[:12])
+    return "|".join(parts)
 
 
 # ---------------------------------------------------------------- stage 1: splits
@@ -421,7 +437,12 @@ def stage_study(paths: ProjectPaths, feats: dict, items: list[dict], grid: Study
             )
         fam_settings = [s for s in settings if s["family"] == fam]
         if fam_settings:
-            selection[fam] = max(fam_settings, key=lambda s: (s["val_auroc_mean"], s["val_ap_mean"]))
+            best = max(fam_settings, key=lambda s: (s["val_auroc_mean"], s["val_ap_mean"]))
+            n_tied = sum(
+                (s["val_auroc_mean"], s["val_ap_mean"]) == (best["val_auroc_mean"], best["val_ap_mean"])
+                for s in fam_settings
+            )
+            selection[fam] = {**best, "n_tied": n_tied}  # n_tied > 1: val could not separate settings
     study = {
         "runs": runs,
         "settings": settings,
