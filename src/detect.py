@@ -15,20 +15,57 @@ from src.config import SEED
 BUNDLE_KEYS = ("kind", "model", "threshold", "scenario", "feature_size", "meta")
 
 
-class PatchCoreLite:
-    """Random-subsampled patch memory bank; image score = max over patches of kNN distance."""
+def greedy_coreset(
+    flat: np.ndarray, n: int, seed: int = SEED, device: str = "cpu", proj_dim: int = 128,
+    chunk: int = 16384,
+) -> np.ndarray:
+    """Indices of an approximate k-center greedy coreset (PatchCore).
 
-    def __init__(self, memory_size: int = 10000, k: int = 1, seed: int = SEED):
+    Points are randomly projected to ``proj_dim`` dims (seeded), then the farthest point from the
+    current selection is added ``n`` times, starting from a random point.
+    """
+    total, dim = flat.shape
+    if n >= total:
+        return np.arange(total)
+    gen = torch.Generator().manual_seed(seed)
+    proj = (torch.randn(dim, proj_dim, generator=gen) / proj_dim**0.5).to(device)
+    z = torch.cat([torch.from_numpy(flat[i : i + chunk]).to(device) @ proj for i in range(0, total, chunk)])
+    sq = (z * z).sum(1)
+    cur = int(torch.randint(total, (1,), generator=gen))
+    mind = torch.full((total,), float("inf"), device=device)
+    picked = []
+    for _ in range(n):
+        picked.append(cur)
+        d = sq + sq[cur] - 2.0 * (z @ z[cur])
+        mind = torch.minimum(mind, d)
+        mind[cur] = -1.0
+        cur = int(torch.argmax(mind))
+    return np.sort(np.asarray(picked))
+
+
+class PatchCoreLite:
+    """Patch memory bank (greedy k-center or random coreset); score = max over patches of kNN dist."""
+
+    def __init__(self, memory_size: int = 20000, k: int = 1, seed: int = SEED,
+                 coreset: str = "greedy", device: str = "cpu"):
+        if coreset not in ("greedy", "random"):
+            raise ValueError(f"coreset must be 'greedy' or 'random', got {coreset!r}")
         self.memory_size = memory_size
         self.k = k
         self.seed = seed
+        self.coreset = coreset
+        self.device = device
         self.memory: np.ndarray | None = None
 
     def fit(self, patch_feats: np.ndarray) -> PatchCoreLite:
         flat = np.asarray(patch_feats, dtype=np.float32).reshape(-1, patch_feats.shape[-1])
         if len(flat) > self.memory_size:
-            idx = np.random.default_rng(self.seed).choice(len(flat), self.memory_size, replace=False)
-            flat = flat[np.sort(idx)]
+            if self.coreset == "random":
+                rng = np.random.default_rng(self.seed)
+                idx = np.sort(rng.choice(len(flat), self.memory_size, replace=False))
+            else:
+                idx = greedy_coreset(flat, self.memory_size, self.seed, self.device)
+            flat = flat[idx]
         self.memory = np.ascontiguousarray(flat)
         return self
 

@@ -5,12 +5,14 @@
 - **Décision** : `bottle` (209 normales d'entraînement ; test : 20 normales, 63 défauts sur 3 types :
   `broken_large`, `broken_small`, `contamination`). Images 900×900 réduites à 256 px.
 - **Conséquences** : petit volume (exécution rapide sur T4) ; peu de défauts réels, ce qui
-  correspond au problème métier. Scores non comparables au benchmark officiel (nouveau découpage).
+  correspond au problème métier. Scores non comparables au benchmark officiel (nouveau découpage, ADR-008).
 
 ## ADR-002 — Diffusion : inpainting Stable Diffusion 1.5
 - **Contexte** : diffusion obligatoire ; pas de réentraînement complet ; GPU T4 (16 Go VRAM, ~12 Go RAM).
 - **Décision** : `stable-diffusion-v1-5/stable-diffusion-inpainting` (fp16) sur des images normales de
-  `train`, avec des masques issus des défauts `train_defect` (rotation, échelle, translation aléatoires).
+  `train`, avec des masques issus des défauts `train_defect` (rotation, échelle, translation aléatoires,
+  centroïde sur la bouteille) ; seule la région masquée (adoucie) est recomposée sur l'original ;
+  `safety_checker` désactivé (images noires silencieuses) et sorties dégénérées rejetées.
   Paramètres étudiés : graine, `num_inference_steps`, `strength`, `guidance_scale` fixé.
 - **Alternatives** : SDXL Turbo (img2img rapide, mais pas de contrôle de la localisation du défaut,
   ~7 Go de poids) ; AnomalyDiffusion (meilleure qualité, mais entraînement long).
@@ -37,6 +39,27 @@
   `verify_report` compare chaque nombre à la valeur JSON ; statut `brouillon` jusqu'à validation humaine.
 - **Alternatives** : LLM local (risque d'hallucination de chiffres, ressources) — possible extension,
   à condition de passer par `verify_report`.
+
+## ADR-007 — Contrôles et baselines (suite à la revue ML)
+- **Contexte** : une image synthétique peut se distinguer par son « aspect généré » plutôt que par le défaut
+  (raccourci) ; un gain éventuel doit être attribuable au modèle génératif et non au simple ajout d'exemples.
+- **Décision** : (1) la région inpaintée est recomposée sur l'original (pixels hors masque inchangés) ;
+  (2) contrôles « normales synthétiques » (même procédé, sans défaut, label 0) → scénario `real_plus_<f>_ctrl`
+  et diagnostic de raccourci ; (3) baselines `copypaste` et `augment` de même taille que l'ensemble sélectionné.
+- **Conséquences** : coût de génération +10 % ; conclusions défendables.
+
+## ADR-008 — Protocole statistique
+- **Décision** : val = 30 % de `train/good` (toutes les normales de test restent au test) ; seuil de Youden
+  (indépendant de la prévalence) au point milieu ; chaque réglage × 3 graines, sélection sur la moyenne ;
+  analyse principale pré-déclarée sur tous les runs ; bootstrap stratifié apparié ; Holm ; marge de
+  non-infériorité 0,05 ; test évalué une seule fois (verrou).
+- **Limites assumées** : un seul tirage k-shot ; test réduit (≈ 20 normales, ≈ 45 défauts) → IC larges.
+
+## ADR-009 — Sécurité de l'application
+- **Décision** : octets magiques PNG/JPEG obligatoires, `Image.open(formats=...)`, limite 10 Mo (contrôle
+  `Content-Length` avant lecture) et 16 Mpx, sémaphore d'inférence, verrous de chargement, empreinte SHA-256
+  du modèle vérifiée avant `joblib.load` (désérialisation pickle = fichier de confiance uniquement),
+  écritures atomiques, application liée à 127.0.0.1.
 
 ## ADR-006 — Interface : FastAPI + page HTML
 - **Décision** : FastAPI (validation, codes d'erreur HTTP, doc OpenAPI automatique) avec une page HTML

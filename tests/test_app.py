@@ -1,8 +1,11 @@
 """FastAPI app tests with fake bundle and extractor (no torch, no network)."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+import logging
+import threading
 from pathlib import Path
 
 import joblib
@@ -15,9 +18,10 @@ from tests._fakes import FakeExtractor, FakeModel
 from tests.test_report_assistant import make_results
 
 
-def png_bytes(size=(16, 16)) -> bytes:
+def png_bytes(size=(16, 16), mode="RGB", fmt="PNG") -> bytes:
     buf = io.BytesIO()
-    Image.new("RGB", size, (120, 130, 140)).save(buf, "PNG")
+    color = {"RGB": (120, 130, 140), "RGBA": (120, 130, 140, 200), "L": 120, "P": 3, "1": 1}[mode]
+    Image.new(mode, size, color).save(buf, fmt)
     return buf.getvalue()
 
 
@@ -130,3 +134,181 @@ def test_validate_bad_inputs_422(tmp_path, client):
     assert client.post("/report/validate", json={"reviewer": "A", "decision": "maybe"}).status_code == 422
     assert client.post("/report/validate", json={"reviewer": "  ", "decision": "approved"}).status_code == 422
     assert client.post("/report/validate", json={"reviewer": "", "decision": "approved"}).status_code == 422
+
+
+def tree(root: Path) -> list[tuple[str, int]]:
+    return sorted((str(p.relative_to(root)), p.stat().st_size) for p in root.rglob("*"))
+
+
+def test_jpeg_accepted(client):  # A1
+    assert post(client, png_bytes(fmt="JPEG"), "image/jpeg", "a.jpg").status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["L", "RGBA", "P", "1"])
+def test_other_png_modes_accepted(client, mode):  # A1
+    assert post(client, png_bytes(mode=mode)).status_code == 200
+
+
+def test_size_boundary_exact_and_over(client):  # A2
+    data = png_bytes()
+    client.app.state.max_bytes = len(data)
+    assert post(client, data).status_code == 200
+    assert post(client, data + b"\0").status_code == 413  # max_bytes + 1, inside multipart slack
+
+
+def test_declared_content_length_rejected_before_form(client, caplog):  # A2
+    with caplog.at_level(logging.INFO, logger="app"):
+        headers = {"content-length": str(10 * 1024 * 1024 + 70 * 1024),
+                   "content-type": "multipart/form-data; boundary=b"}
+        r = client.post("/predict", content=b"x", headers=headers)
+    assert r.status_code == 413
+    assert "upload rejected" in caplog.text
+
+
+def test_missing_file_field_422(client):  # A2
+    assert client.post("/predict", files={"other": ("a.png", png_bytes(), "image/png")}).status_code == 422
+
+
+def test_png_content_type_with_gif_bytes_415(client):  # A2
+    gif = io.BytesIO()
+    Image.new("P", (8, 8)).save(gif, "GIF")
+    assert post(client, gif.getvalue(), "image/png").status_code == 415
+
+
+def test_png_magic_with_garbage_400(client):  # A2
+    assert post(client, b"\x89PNG\r\n\x1a\n" + b"garbage" * 30).status_code == 400
+
+
+def test_jpeg_magic_with_garbage_400(client):  # A2
+    assert post(client, b"\xff\xd8\xff" + b"garbage" * 30, "image/jpeg").status_code == 400
+
+
+def test_hostile_filename_writes_nothing(tmp_path, client):  # A4
+    before = tree(tmp_path)
+    r = post(client, png_bytes(), name="../../evil.png")
+    assert r.status_code == 200
+    assert tree(tmp_path) == before
+    assert not (tmp_path.parent / "evil.png").exists()
+
+
+def test_decompression_bomb_header_413(client):  # A2
+    bomb = png_bytes((20000, 20000), mode="1")  # tiny file, declares 400 Mpx
+    assert len(bomb) < 1024 * 1024
+    assert post(client, bomb).status_code == 413
+
+
+def test_default_pixel_limit_413(client):  # A2
+    assert client.app.state.max_pixels == 16_000_000
+    assert post(client, png_bytes((5000, 4000), mode="1")).status_code == 413  # 20 Mpx, below Pillow default
+
+
+def test_train_serve_parity_resize_256(client):  # A1
+    assert post(client, png_bytes((40, 20))).status_code == 200
+    assert client.app.state.extractor.sizes == [(256, 256)]
+
+
+def test_exif_orientation_accepted(client):  # A1
+    buf = io.BytesIO()
+    img = Image.new("RGB", (40, 20), (200, 10, 10))
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    img.save(buf, "JPEG", exif=exif)
+    assert post(client, buf.getvalue(), "image/jpeg").status_code == 200
+
+
+def test_feature_size_mismatch_500(tmp_path, caplog):  # A1
+    write_bundle(tmp_path)
+    app = create_app(tmp_path)
+    app.state.extractor = FakeExtractor(0.8, image_size=112)
+    with caplog.at_level(logging.ERROR, logger="app"):
+        r = post(TestClient(app), png_bytes())
+    assert r.status_code == 500 and "feature_size" in r.json()["detail"]
+    assert "mismatch" in caplog.text
+
+
+def test_feature_size_match_ok(tmp_path):  # A1
+    write_bundle(tmp_path)
+    app = create_app(tmp_path)
+    app.state.extractor = FakeExtractor(0.8, image_size=224)
+    assert post(TestClient(app), png_bytes()).status_code == 200
+
+
+def test_corrupt_bundle_503(tmp_path, caplog):  # A1
+    (tmp_path / "models").mkdir()
+    (tmp_path / "models" / "detector.joblib").write_bytes(b"not a joblib file")
+    c = TestClient(create_app(tmp_path))
+    with caplog.at_level(logging.ERROR, logger="app"):
+        r = post(c, png_bytes())
+    assert r.status_code == 503 and "invalide" in r.json()["detail"]
+    assert "detector bundle unusable" in caplog.text
+    assert c.get("/health").json() == {"status": "ok", "model_loaded": False}
+
+
+def test_sha256_sidecar(tmp_path):  # A1
+    write_bundle(tmp_path)
+    model = tmp_path / "models" / "detector.joblib"
+    side = tmp_path / "models" / "detector.joblib.sha256"
+    side.write_text("0" * 64 + "  detector.joblib\n")
+    app = create_app(tmp_path)
+    app.state.extractor = FakeExtractor(0.8)
+    c = TestClient(app)
+    assert post(c, png_bytes()).status_code == 503
+    assert c.get("/health").json()["model_loaded"] is False
+    side.write_text(hashlib.sha256(model.read_bytes()).hexdigest() + "  detector.joblib\n")
+    assert post(c, png_bytes()).status_code == 200
+    assert c.get("/health").json()["model_loaded"] is True
+
+
+def test_busy_semaphore_503(client):  # A1
+    sem = threading.BoundedSemaphore(1)
+    sem.acquire()
+    client.app.state.infer_sem = sem
+    client.app.state.busy_timeout = 0.01
+    r = post(client, png_bytes())
+    assert r.status_code == 503 and "occup" in r.json()["detail"]
+    sem.release()
+    assert post(client, png_bytes()).status_code == 200
+
+
+def test_semaphore_released_after_error(client):  # A1
+    client.app.state.extractor = FakeExtractor(0.8, image_size=1)
+    for _ in range(4):  # more than the 2 permits
+        assert post(client, png_bytes()).status_code == 500
+
+
+def test_report_without_results_defined(tmp_path, client):  # A3
+    assert client.get("/report").status_code == 404
+    v = client.post("/report/validate", json={"reviewer": "A", "decision": "approved"})
+    assert v.status_code == 409
+    assert not (tmp_path / "report").exists()
+
+
+def test_validate_length_limits_422(tmp_path, client):  # A3
+    make_results(tmp_path)
+    long_name = {"reviewer": "A" * 101, "decision": "approved"}
+    assert client.post("/report/validate", json=long_name).status_code == 422
+    body = {"reviewer": "A", "decision": "approved", "comment": "c" * 2001}
+    assert client.post("/report/validate", json=body).status_code == 422
+    body["comment"] = "c" * 2000
+    assert client.post("/report/validate", json=body).status_code == 200
+
+
+def test_approve_with_verify_issues_409(tmp_path, client, monkeypatch):  # R2 R3
+    make_results(tmp_path)
+    monkeypatch.setattr("app.main.verify_report", lambda md, res: ["écart pour metrics.x"])
+    r = client.post("/report/validate", json={"reviewer": "A", "decision": "approved"})
+    assert r.status_code == 409 and r.json()["detail"]["issues"] == ["écart pour metrics.x"]
+    assert not (tmp_path / "report" / "validation.json").exists()
+    assert client.post("/report/validate", json={"reviewer": "A", "decision": "rejected"}).status_code == 200
+
+
+def test_validation_logged(tmp_path, client, caplog):  # R3
+    make_results(tmp_path)
+    with caplog.at_level(logging.INFO, logger="app"):
+        client.post("/report/validate", json={"reviewer": "Alice", "decision": "rejected"})
+    for part in ("reviewer='Alice'", "decision=rejected", "client="):
+        assert part in caplog.text
+
+
+def test_footer_mentions_localhost(client):  # A4
+    assert "127.0.0.1" in client.get("/").text

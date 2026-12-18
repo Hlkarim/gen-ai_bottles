@@ -39,6 +39,7 @@ class Record:
     split: str
     mask: str | None
     sha256: str
+    mask_sha256: str | None = None
 
 
 def sha256_file(path: Path) -> str:
@@ -69,6 +70,7 @@ def build_manifest(category_root: Path) -> list[dict]:
                     "label": 0 if defect == "good" else 1,
                     "mask": mask.relative_to(root).as_posix() if mask.is_file() else None,
                     "sha256": sha256_file(p),
+                    "mask_sha256": sha256_file(mask) if mask.is_file() else None,
                 }
             )
     if not rows:
@@ -84,7 +86,8 @@ def _cut(items: list[dict], frac: float, rng: np.random.Generator) -> tuple[list
 
 
 def _fingerprint(recs: list[dict]) -> str:
-    payload = sorted((r["path"], r["split"], r["sha256"]) for r in recs)
+    """Hash of the full records (every field), order independent."""
+    payload = sorted(json.dumps(r, sort_keys=True) for r in recs)
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
 
@@ -103,8 +106,11 @@ def make_splits(
 
     def put(rows: list[dict], split: str) -> None:
         for r in rows:
-            out.append(asdict(Record(r["path"], r["label"], r["defect"], split,
-                                     r["mask"] if r["label"] else None, r["sha256"])))
+            has_mask = bool(r["label"])
+            out.append(asdict(Record(
+                r["path"], r["label"], r["defect"], split,
+                r["mask"] if has_mask else None, r["sha256"],
+                r.get("mask_sha256") if has_mask else None)))
 
     train_good = [r for r in manifest if r["source_split"] == "train" and r["label"] == 0]
     test_good = [r for r in manifest if r["source_split"] == "test" and r["label"] == 0]
@@ -159,9 +165,15 @@ def load_splits(path: Path, category_root: Path | None = None, verify_files: boo
         if category_root is None:
             raise ValueError("verify_files=True needs category_root")
         for r in splits["records"]:
-            if sha256_file(Path(category_root) / r["path"]) != r["sha256"]:
-                raise ValueError(f"File changed since split was frozen: {r['path']}")
+            _verify_record(Path(category_root), r)
     return splits
+
+
+def _verify_record(root: Path, r: dict) -> None:
+    if sha256_file(root / r["path"]) != r["sha256"]:
+        raise ValueError(f"File changed since split was frozen: {r['path']}")
+    if r.get("mask") and r.get("mask_sha256") and sha256_file(root / r["mask"]) != r["mask_sha256"]:
+        raise ValueError(f"Mask changed since split was frozen: {r['mask']}")
 
 
 def records(
@@ -180,19 +192,28 @@ def records(
 
 
 def assert_no_test(paths: Iterable[Path | str], splits: dict, category_root: Path) -> None:
-    """Raise LeakageError if any path is a test image (by path or by content hash)."""
+    """Raise LeakageError if any path is a test image or test mask (by path or content hash).
+
+    Relative paths are checked both against ``category_root`` and the current directory.
+    """
     root = Path(category_root).resolve()
     test = [r for r in splits["records"] if r["split"] == "test"]
-    test_rel = {r["path"] for r in test}
-    test_abs = {str((root / r["path"]).resolve()) for r in test}
-    test_sha = {r["sha256"] for r in test}
+    files = [(r["path"], r["sha256"]) for r in test]
+    files += [(r["mask"], r["mask_sha256"]) for r in test if r.get("mask")]
+    test_rel = {f for f, _ in files}
+    test_abs = {str((root / f).resolve()) for f in test_rel}
+    test_sha = {h for _, h in files if h}
     for p in paths:
         p = Path(p)
-        cand_abs = str((p if p.is_absolute() else root / p).resolve())
-        if p.as_posix() in test_rel or cand_abs in test_abs:
+        cands = [p] if p.is_absolute() else [root / p, Path.cwd() / p]
+        if p.as_posix() in test_rel:
             raise LeakageError(f"Test image used as input: {p}")
-        if Path(cand_abs).is_file() and sha256_file(Path(cand_abs)) in test_sha:
-            raise LeakageError(f"Input has the same content as a test image: {p}")
+        for c in cands:
+            c = c.resolve()
+            if str(c) in test_abs:
+                raise LeakageError(f"Test image used as input: {p}")
+            if c.is_file() and sha256_file(c) in test_sha:
+                raise LeakageError(f"Input has the same content as a test image: {p}")
 
 
 def load_image(path: Path, size: int | None = IMAGE_SIZE) -> Image.Image:

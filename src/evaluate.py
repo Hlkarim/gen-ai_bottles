@@ -18,15 +18,30 @@ def _f1_at(y: np.ndarray, pred: np.ndarray) -> float:
     return 2 * tp / denom if denom else 0.0
 
 
-def choose_threshold(y_val: np.ndarray, s_val: np.ndarray) -> float:
-    """Threshold maximising F1 on validation (ties -> lowest threshold)."""
+def _youden_at(y: np.ndarray, pred: np.ndarray) -> float:
+    pos, neg = max(int(np.sum(y == 1)), 1), max(int(np.sum(y == 0)), 1)
+    return float(np.sum(pred & (y == 1)) / pos - np.sum(pred & (y == 0)) / neg)
+
+
+def choose_threshold(y_val: np.ndarray, s_val: np.ndarray, rule: str = "youden") -> float:
+    """Validation threshold: ``youden`` (max TPR - FPR, prevalence-free) or ``f1``.
+
+    Ties go to the lowest score. Returns the midpoint between the chosen score and the next
+    lower distinct score (the chosen score itself when there is none), which is less optimistic
+    than an exact validation score.
+    """
+    if rule not in ("youden", "f1"):
+        raise ValueError(f"Unknown threshold rule: {rule}")
     y, s = np.asarray(y_val), np.asarray(s_val, dtype=float)
-    best_t, best_f = float(s.min()), -1.0
-    for t in np.unique(s):
-        f = _f1_at(y, s >= t)
-        if f > best_f:
-            best_t, best_f = float(t), f
-    return best_t
+    crit = _youden_at if rule == "youden" else _f1_at
+    uniq = np.unique(s)
+    best_i, best_v = 0, -np.inf
+    for i, t in enumerate(uniq):
+        v = crit(y, s >= t)
+        if v > best_v:
+            best_i, best_v = i, v
+    t = float(uniq[best_i])
+    return t if best_i == 0 else float((t + uniq[best_i - 1]) / 2)
 
 
 def _safe(fn, y: np.ndarray, s: np.ndarray) -> float:
@@ -63,42 +78,61 @@ def compute_metrics(y, s, threshold: float) -> dict:
 _METRICS = {"auroc": roc_auc_score, "ap": average_precision_score}
 
 
+def _strat_idx(y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Bootstrap indices resampling positives and negatives separately."""
+    pos, neg = np.flatnonzero(y == 1), np.flatnonzero(y == 0)
+    return np.concatenate([rng.choice(pos, len(pos)), rng.choice(neg, len(neg))])
+
+
 def bootstrap_ci(
     y, s, metric: str = "auroc", n_boot: int = 1000, seed: int = SEED, alpha: float = 0.05
 ) -> tuple[float, float]:
-    """Percentile bootstrap CI; resamples with a single class are skipped."""
+    """Stratified percentile bootstrap CI (NaN, NaN when y has a single class)."""
     if metric not in _METRICS:
         raise ValueError(f"Unsupported metric: {metric}")
     fn = _METRICS[metric]
     y, s = np.asarray(y).astype(int), np.asarray(s, dtype=float)
+    if len(np.unique(y)) < 2:
+        return float("nan"), float("nan")
     rng = np.random.default_rng(seed)
     vals = []
     for _ in range(n_boot):
-        idx = rng.integers(0, len(y), len(y))
-        if len(np.unique(y[idx])) == 2:
-            vals.append(fn(y[idx], s[idx]))
-    if not vals:
-        return float("nan"), float("nan")
+        idx = _strat_idx(y, rng)
+        vals.append(fn(y[idx], s[idx]))
     lo, hi = np.percentile(vals, [100 * alpha / 2, 100 * (1 - alpha / 2)])
     return float(lo), float(hi)
 
 
 def paired_bootstrap_delta(y, s_a, s_b, n_boot: int = 1000, seed: int = SEED) -> dict:
-    """Bootstrap of AUROC(b) - AUROC(a) with shared resampled indices."""
+    """Stratified paired bootstrap of AUROC(b) - AUROC(a) with shared resampled indices.
+
+    ``p_le_0`` is the bootstrap fraction of deltas <= 0 (a one-sided proxy, not a p-value).
+    """
     y = np.asarray(y).astype(int)
     a, b = np.asarray(s_a, dtype=float), np.asarray(s_b, dtype=float)
+    nan = float("nan")
+    if len(np.unique(y)) < 2:
+        return {"delta": nan, "ci_low": nan, "ci_high": nan, "p_le_0": nan, "n_boot": 0}
     rng = np.random.default_rng(seed)
     deltas = []
     for _ in range(n_boot):
-        idx = rng.integers(0, len(y), len(y))
-        if len(np.unique(y[idx])) == 2:
-            deltas.append(roc_auc_score(y[idx], b[idx]) - roc_auc_score(y[idx], a[idx]))
+        idx = _strat_idx(y, rng)
+        deltas.append(roc_auc_score(y[idx], b[idx]) - roc_auc_score(y[idx], a[idx]))
     point = float(roc_auc_score(y, b) - roc_auc_score(y, a))
-    if not deltas:
-        return {"delta": point, "ci_low": float("nan"), "ci_high": float("nan"), "p_le_0": float("nan")}
     d = np.asarray(deltas)
     lo, hi = np.percentile(d, [2.5, 97.5])
-    return {"delta": point, "ci_low": float(lo), "ci_high": float(hi), "p_le_0": float(np.mean(d <= 0))}
+    return {"delta": point, "ci_low": float(lo), "ci_high": float(hi),
+            "p_le_0": float(np.mean(d <= 0)), "n_boot": int(n_boot)}
+
+
+def holm(pvals: dict[str, float]) -> dict[str, float]:
+    """Holm-Bonferroni adjusted p-values (monotone, capped at 1), same keys as the input."""
+    items = sorted(pvals.items(), key=lambda kv: kv[1])
+    m, out, running = len(items), {}, 0.0
+    for rank, (k, p) in enumerate(items):
+        running = max(running, min(1.0, (m - rank) * p))
+        out[k] = float(running)
+    return {k: out[k] for k in pvals}
 
 
 class Bench:

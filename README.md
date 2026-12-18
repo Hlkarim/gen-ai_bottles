@@ -21,7 +21,7 @@ data/           hors git (licence MVTec)      results/  métriques JSON      rep
 
 ## 1. Installation locale (tests, application)
 ```bash
-uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest          # tests
 .venv/bin/ruff check .              # lint
 ```

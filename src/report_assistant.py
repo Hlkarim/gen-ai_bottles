@@ -3,23 +3,43 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
+import os
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from src.config import read_json
+from src.report_core import (
+    ANY_TAG_RE,
+    NA,
+    TAG_RE,
+    code,
+    is_num,
+    load_results,
+    resolve,
+    section,
+    table,
+    tag,
+)
+from src.report_extra import (
+    FAMILIES,
+    conclude,
+    conclusion,
+    run_level_block,
+    scenario_list,
+    selection_block,
+    settings_block,
+    shortcut_block,
+)
 
-STEMS = ("metrics", "study", "quality", "bench", "synthetic_manifest")
-NA = "non disponible"
-TAG_RE = re.compile(r"(-?\d+(?:\.\d+)?)⟦([^⟧]+)⟧")
-ANY_TAG_RE = re.compile(r"⟦[^⟧]*⟧")
+__all__ = ["build_report", "conclude", "load_results", "report_status", "resolve", "validate_report",
+           "verify_report"]
+
 BARE_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
 SEPARATOR_RE = re.compile(r"^\s*\|?[\s:\-|]+\|?\s*$")
 HEADING_RE = re.compile(r"^## (\d+)\.")
 CHECKED_SECTIONS = range(4, 9)
 DECISIONS = ("approved", "rejected")
-FAMILIES = {"diffusion": "real_plus_diffusion", "vae": "real_plus_vae"}
 TRAIN_KEYS = ("normal", "real_defect", "synthetic")
 RUN_KEYS = ("seed", "steps", "strength", "temperature", "val_auroc", "val_ap", "n")
 METRIC_COLS = (("ap", "AP"), ("f1", "F1"), ("precision", "Précision"), ("recall", "Rappel"))
@@ -33,67 +53,16 @@ METHODS = (
 )
 LIMITS = (
     "- Nouveau découpage des données : les scores ne sont pas comparables au benchmark officiel MVTec AD.\n"
-    "- Jeu de test réel petit : les intervalles de confiance sont larges.\n"
+    "- Jeu de test réel petit : les intervalles de confiance sont larges (largeur de l'IC à interpréter).\n"
+    "- Un seul tirage des k défauts réels (k-shot) : la variance due à ce tirage n'est pas dans l'IC.\n"
     "- Garde anti-fuite : aucune image de test n'est utilisée pour générer ni entraîner "
     "(vérification par chemin et par empreinte de contenu).\n"
     "- Une seule catégorie (bottle) : pas de généralisation à d'autres produits.\n"
+    "- PatchCore ne peut pas exploiter de données synthétiques (entraîné sur des normales seulement).\n"
+    "- Les descripteurs globaux diluent les petits défauts.\n"
+    "- Non-déterminisme GPU de la diffusion en fp16 : une régénération peut différer légèrement.\n"
     "- Les images synthétiques peuvent être floues ou peu réalistes (voir qualité)."
 )
-
-
-def load_results(results_dir: Path) -> dict[str, dict | None]:
-    """Load each known results file; missing or unreadable files map to None."""
-    data: dict[str, dict | None] = {}
-    for stem in STEMS:
-        try:
-            data[stem] = read_json(Path(results_dir) / f"{stem}.json")
-        except (OSError, ValueError):
-            data[stem] = None
-    return data
-
-
-def resolve(data: dict, key: str):
-    """Resolve ``file.dotted.key`` in loaded results; KeyError when unknown."""
-    stem, *parts = key.split(".")
-    obj = data.get(stem)
-    if obj is None:
-        raise KeyError(key)
-    for part in parts:
-        try:
-            obj = obj[int(part)] if isinstance(obj, list) else obj[part]
-        except (KeyError, IndexError, ValueError, TypeError) as exc:
-            raise KeyError(key) from exc
-    return obj
-
-
-def _is_num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-
-
-def _t(data: dict, key: str) -> str:
-    """Tagged number ``value⟦key⟧`` (3 decimals for floats), or 'n/d' when unavailable."""
-    try:
-        v = resolve(data, key)
-    except KeyError:
-        return "n/d"
-    if not _is_num(v):
-        return "n/d"
-    return f"{v if isinstance(v, int) else f'{v:.3f}'}⟦{key}⟧"
-
-
-def _code(value) -> str:
-    """Strings are written in code spans (ignored by the bare-number check)."""
-    return f"`{value}`" if value not in (None, "") else "n/d"
-
-
-def _table(header: list[str], rows: list[list[str]]) -> str:
-    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
-    lines += ["| " + " | ".join(r) + " |" for r in rows]
-    return "\n".join(lines)
-
-
-def _section(n: int, title: str, body: str) -> str:
-    return f"## {n}. {title}\n\n{body}\n"
 
 
 def _scenarios(data: dict) -> list[str]:
@@ -112,18 +81,18 @@ def _data_section(d: dict) -> str:
     m = d.get("metrics")
     if not m:
         return NA
-    out = [f"Empreinte du découpage : {_code(m.get('split_fingerprint'))}"]
+    out = [f"Empreinte du découpage : {code(m.get('split_fingerprint'))}"]
     if isinstance(m.get("n_by_split"), dict):
-        cells = [f"{k} : {_t(d, f'metrics.n_by_split.{k}')}" for k in m["n_by_split"]]
+        cells = [f"{k} : {tag(d, f'metrics.n_by_split.{k}')}" for k in m["n_by_split"]]
         out.append("Effectifs par découpage : " + ", ".join(cells))
     rows = [
-        [f"`{s}`"] + [_t(d, f"metrics.scenarios.{s}.n_train.{k}") for k in TRAIN_KEYS]
+        [f"`{s}`"] + [tag(d, f"metrics.scenarios.{s}.n_train.{k}") for k in TRAIN_KEYS]
         for s in _scenarios(d)
     ]
-    out.append(_table(["Scénario", "Normales", "Défauts réels", "Synthétiques"], rows))
+    out.append(table(["Scénario", "Normales", "Défauts réels", "Synthétiques"], rows))
     if "real_only" in m.get("scenarios", {}):
         tp = "metrics.scenarios.real_only.test"
-        out.append(f"Test réel : {_t(d, tp + '.n_pos')} défauts, {_t(d, tp + '.n_neg')} normales.")
+        out.append(f"Test réel : {tag(d, tp + '.n_pos')} défauts, {tag(d, tp + '.n_neg')} normales.")
     return "\n\n".join(out)
 
 
@@ -133,58 +102,73 @@ def _results_section(d: dict) -> str:
     rows = []
     for s in _scenarios(d):
         p = f"metrics.scenarios.{s}.test"
-        auroc = f"{_t(d, p + '.auroc')} [{_t(d, p + '.auroc_ci.0')} ; {_t(d, p + '.auroc_ci.1')}]"
-        rows.append([f"`{s}`", auroc] + [_t(d, f"{p}.{k}") for k, _ in METRIC_COLS])
+        auroc = f"{tag(d, p + '.auroc')} [{tag(d, p + '.auroc_ci.0')} ; {tag(d, p + '.auroc_ci.1')}]"
+        rows.append([f"`{s}`", auroc] + [tag(d, f"{p}.{k}") for k, _ in METRIC_COLS])
     header = ["Scénario", "AUROC [IC]"] + [h for _, h in METRIC_COLS]
-    return _table(header, rows)
+    return scenario_list(d, _scenarios(d)) + "\n\n" + table(header, rows)
 
 
-def _deltas_section(d: dict) -> str:
+def _deltas_table(d: dict) -> str | None:
     m = d.get("metrics")
     if not m or not m.get("deltas"):
-        return NA
+        return None
+    holm = isinstance(m.get("holm"), dict)
     rows = []
     for s in m["deltas"]:
         p = f"metrics.deltas.{s}"
-        rows.append([f"`{s}`"] + [_t(d, f"{p}.{k}") for k in ("delta", "ci_low", "ci_high", "p_le_0")])
+        row = [f"`{s}`"] + [tag(d, f"{p}.{k}") for k in ("delta", "ci_low", "ci_high", "p_le_0")]
+        rows.append(row + ([tag(d, f"metrics.holm.{s}")] if holm else []))
+    header = ["Scénario", "Delta", "IC bas", "IC haut", "p unilatéral"]
+    header += ["p ajusté (Holm)"] if holm else []
     head = "Différence d'AUROC par rapport à `real_only` (bootstrap apparié).\n\n"
-    return head + _table(["Scénario", "Delta", "IC bas", "IC haut", "p unilatéral"], rows)
+    return head + table(header, rows)
+
+
+def _deltas_section(d: dict) -> str:
+    parts = [_deltas_table(d), run_level_block(d)]
+    return "\n\n".join(p for p in parts if p) or NA
 
 
 def _best_runs(runs: list) -> dict[str, int]:
     best: dict[str, int] = {}
     for i, r in enumerate(runs):
         fam, v = r.get("family"), r.get("val_auroc")
-        if not _is_num(v):
+        if not is_num(v):
             continue
         if fam not in best or v > runs[best[fam]]["val_auroc"]:
             best[fam] = i
     return best
 
 
-def _study_section(d: dict) -> str:
+def _fallback_runs(d: dict) -> str | None:
     runs = (d.get("study") or {}).get("runs")
     if not runs:
-        return NA
+        return None
     rows = []
     for fam, i in _best_runs(runs).items():
         p = f"study.runs.{i}"
-        rows.append([f"`{fam}`", *(_t(d, f"{p}.{k}") for k in RUN_KEYS)])
-    head = "Meilleur essai par famille, sélectionné sur la validation uniquement.\n\n"
+        rows.append([f"`{fam}`", *(tag(d, f"{p}.{k}") for k in RUN_KEYS)])
+    head = ("Aucune sélection enregistrée : meilleur essai par famille (premier en cas d'égalité), "
+            "choisi sur la validation uniquement.\n\n")
     header = ["Famille", "Graine", "Pas", "Force", "Température", "AUROC val", "AP val", "n"]
-    return head + _table(header, rows)
+    return head + table(header, rows)
+
+
+def _study_section(d: dict) -> str:
+    parts = [selection_block(d) or _fallback_runs(d), settings_block(d)]
+    return "\n\n".join(p for p in parts if p) or NA
 
 
 def _quality_section(d: dict) -> str:
     q = d.get("quality")
     if not q:
-        return NA
+        return shortcut_block(d) or NA
     keys = ("n", "fidelity_mean", "fidelity_median", "diversity", "memorization_frac")
-    rows = [[f"`{f}`"] + [_t(d, f"quality.{f}.{k}") for k in keys] for f in FAMILIES if f in q]
-    out = _table(["Famille", "n", "Fidélité moy.", "Fidélité méd.", "Diversité", "Mémorisation"], rows)
+    rows = [[f"`{f}`"] + [tag(d, f"quality.{f}.{k}") for k in keys] for f in FAMILIES if f in q]
+    out = table(["Famille", "n", "Fidélité moy.", "Fidélité méd.", "Diversité", "Mémorisation"], rows)
     if d.get("synthetic_manifest") is None:
         out += f"\n\nManifeste des images synthétiques : {NA}."
-    return out
+    return out + ("\n\n" + sc if (sc := shortcut_block(d)) else "")
 
 
 def _resources_section(d: dict) -> str:
@@ -193,33 +177,15 @@ def _resources_section(d: dict) -> str:
         return NA
     env = b.get("env", {})
     out = [
-        f"Python {_code(env.get('python'))}, GPU {_code(env.get('gpu_name'))}, "
-        f"RAM {_t(d, 'bench.env.ram_total_gb')} Go, VRAM {_t(d, 'bench.env.vram_total_gb')} Go."
+        f"Python {code(env.get('python'))}, GPU {code(env.get('gpu_name'))}, "
+        f"RAM {tag(d, 'bench.env.ram_total_gb')} Go, VRAM {tag(d, 'bench.env.vram_total_gb')} Go."
     ]
     rows = [
-        [f"`{s}`"] + [_t(d, f"bench.stages.{s}.{k}") for k in ("seconds", "peak_ram_gb", "peak_vram_gb")]
+        [f"`{s}`"] + [tag(d, f"bench.stages.{s}.{k}") for k in ("seconds", "peak_ram_gb", "peak_vram_gb")]
         for s in b.get("stages", {})
     ]
-    out.append(_table(["Étape", "Durée (s)", "RAM pic (Go)", "VRAM pic (Go)"], rows))
+    out.append(table(["Étape", "Durée (s)", "RAM pic (Go)", "VRAM pic (Go)"], rows))
     return "\n\n".join(out)
-
-
-def conclude(d: dict, family: str) -> str:
-    """Rule-derived verdict from the delta confidence interval."""
-    key = f"metrics.deltas.{FAMILIES[family]}"
-    try:
-        lo, hi = resolve(d, key + ".ci_low"), resolve(d, key + ".ci_high")
-    except KeyError:
-        return f"- Famille `{family}` : {NA}."
-    if not (_is_num(lo) and _is_num(hi)):
-        return f"- Famille `{family}` : {NA}."
-    verdict = "pas de différence démontrée"
-    if lo > 0:
-        verdict = "amélioration significative"
-    elif hi < 0:
-        verdict = "dégradation significative"
-    ci = f"[{_t(d, key + '.ci_low')} ; {_t(d, key + '.ci_high')}]"
-    return f"- Famille `{family}` : {verdict} (delta {_t(d, key + '.delta')}, IC {ci})."
 
 
 def build_report(results_dir: Path) -> str:
@@ -228,17 +194,17 @@ def build_report(results_dir: Path) -> str:
     status = "Brouillon : non validé. Une relecture humaine (nom, décision, horodatage) est requise."
     parts = [
         "# Rapport GenAI Quality Lab\n",
-        _section(1, "Contexte et question", _context()),
-        _section(2, "Données", _data_section(d)),
-        _section(3, "Méthodes", METHODS),
-        _section(4, "Résultats sur le test réel", _results_section(d)),
-        _section(5, "Effet des données synthétiques", _deltas_section(d)),
-        _section(6, "Étude des paramètres (validation)", _study_section(d)),
-        _section(7, "Qualité des images synthétiques", _quality_section(d)),
-        _section(8, "Ressources", _resources_section(d)),
-        _section(9, "Limites", LIMITS),
-        _section(10, "Conclusion", "\n".join(conclude(d, f) for f in FAMILIES)),
-        _section(11, "Statut de validation", status),
+        section(1, "Contexte et question", _context()),
+        section(2, "Données", _data_section(d)),
+        section(3, "Méthodes", METHODS),
+        section(4, "Résultats sur le test réel", _results_section(d)),
+        section(5, "Effet des données synthétiques", _deltas_section(d)),
+        section(6, "Étude des paramètres (validation)", _study_section(d)),
+        section(7, "Qualité des images synthétiques", _quality_section(d)),
+        section(8, "Ressources", _resources_section(d)),
+        section(9, "Limites", LIMITS),
+        section(10, "Conclusion", conclusion(d)),
+        section(11, "Statut de validation", status),
     ]
     return "\n".join(parts)
 
@@ -268,11 +234,23 @@ def verify_report(report_md: str, results_dir: Path, tol: float = 5e-4) -> list[
         except KeyError:
             problems.append(f"clé inconnue : {key}")
             continue
-        if not _is_num(actual):
-            problems.append(f"valeur non numérique pour {key}")
-        elif abs(float(num) - float(actual)) > tol + 1e-12:
+        if not is_num(actual):
+            problems.append(f"valeur non numérique (NaN, null ou texte) pour {key}")
+        elif not is_num(float(num)) or abs(float(num) - float(actual)) > tol + 1e-12:
             problems.append(f"écart pour {key} : rapport {num}, JSON {actual}")
     return problems + _bare_numbers(report_md)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` via a temp file in the same folder and os.replace."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _sha(text: str) -> str:
@@ -290,7 +268,7 @@ def validate_report(
     report_dir = Path(report_dir)
     report_dir.mkdir(parents=True, exist_ok=True)
     if report_md is not None:
-        (report_dir / "report.md").write_text(report_md, encoding="utf-8")
+        _atomic_write(report_dir / "report.md", report_md)
     text = (report_dir / "report.md").read_text(encoding="utf-8")
     record = {
         "reviewer": reviewer.strip(),
@@ -299,7 +277,7 @@ def validate_report(
         "sha256": _sha(text),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    (report_dir / "validation.json").write_text(json.dumps(record, indent=2, ensure_ascii=False))
+    _atomic_write(report_dir / "validation.json", json.dumps(record, indent=2, ensure_ascii=False))
     return record
 
 

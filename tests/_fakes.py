@@ -15,14 +15,19 @@ class FakeModel:
 class FakeExtractor:
     """Constant features; records which method was called."""
 
-    def __init__(self, value: float = 0.8) -> None:
+    def __init__(self, value: float = 0.8, image_size: int | None = None) -> None:
         self.value = value
         self.calls: list[str] = []
+        self.sizes: list[tuple[int, int]] = []
+        if image_size is not None:  # the real extractor exposes it; the default fake does not
+            self.image_size = image_size
 
     def global_features(self, images: list, batch_size: int = 32) -> np.ndarray:
         self.calls.append("global")
+        self.sizes += [im.size for im in images]
         return np.full((len(images), 4), self.value)
 
     def patch_features(self, images: list, batch_size: int = 16) -> np.ndarray:
         self.calls.append("patch")
+        self.sizes += [im.size for im in images]
         return np.full((len(images), 3, 4), self.value)

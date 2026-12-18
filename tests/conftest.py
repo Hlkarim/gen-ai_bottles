@@ -36,8 +36,13 @@ def _img(rng: np.random.Generator, defect: bool) -> tuple[Image.Image, Image.Ima
 @pytest.fixture()
 def fake_category(tmp_path: Path) -> Path:
     """data/bottle-like folder with train/good, test/good, test/<defect>, ground_truth."""
+    return make_fake_category(tmp_path)
+
+
+def make_fake_category(base: Path) -> Path:
+    """Build the fake category under ``base/data/fake`` (plain function, usable from module fixtures)."""
     rng = np.random.default_rng(0)
-    root = tmp_path / "data" / "fake"
+    root = base / "data" / "fake"
     for i in range(N_TRAIN_GOOD):
         p = root / "train" / "good" / f"{i:03d}.png"
         p.parent.mkdir(parents=True, exist_ok=True)

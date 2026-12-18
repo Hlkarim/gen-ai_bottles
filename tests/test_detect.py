@@ -27,6 +27,30 @@ def test_patchcore_chunking_and_seed():
     assert np.allclose(a.score(q, chunk=7), a.score(q, chunk=4096), atol=1e-5)
 
 
+def test_greedy_coreset_covers_isolated_cluster():  # G-detect
+    rng = np.random.default_rng(0)
+    big = rng.normal(0, 1, (5000, 8)).astype(np.float32)
+    iso = (rng.normal(0, 0.01, (3, 8)) + 50).astype(np.float32)
+    feats = np.vstack([big, iso]).reshape(-1, 1, 8)
+    greedy = PatchCoreLite(memory_size=10, seed=0, coreset="greedy").fit(feats)
+    assert (greedy.memory[:, 0] > 25).any()
+    misses = 0
+    for seed in range(10):
+        rnd = PatchCoreLite(memory_size=10, seed=seed, coreset="random").fit(feats)
+        misses += not (rnd.memory[:, 0] > 25).any()
+    assert misses >= 9
+
+
+def test_greedy_deterministic_and_validates_option():
+    feats = np.random.default_rng(2).normal(0, 1, (4, 50, 6)).astype(np.float32)
+    a = PatchCoreLite(memory_size=30, seed=1).fit(feats)
+    b = PatchCoreLite(memory_size=30, seed=1).fit(feats)
+    assert a.coreset == "greedy" and np.array_equal(a.memory, b.memory)
+    assert PatchCoreLite().memory_size == 20000
+    with pytest.raises(ValueError):
+        PatchCoreLite(coreset="bogus")
+
+
 def test_supervised_separates_blobs():
     from sklearn.metrics import roc_auc_score
 

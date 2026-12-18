@@ -29,6 +29,12 @@ Les données synthétiques améliorent-elles la détection de défauts sur des i
 - Colab (GPU T4) : génération par diffusion, entraînement VAE, évaluation complète.
   Les artefacts légers (`results/`, `models/detector.joblib`) reviennent dans le dépôt / l'app.
 
+## Historique
+- `m5-app` : modules écrits par 3 agents en parallèle.
+- Revue 1 (4 agents : Python, ML, sécurité, tests) → corrections par 3 agents + pipeline v2 :
+  raccourci de génération, contrôles, baselines, protocole statistique, sécurité de l'API (ADR-007 à 009).
+- `m6-colab` : notebook v2 testé à blanc localement (données factices, pipe de diffusion factice).
+
 ## Organisation du développement (agents)
 - Modules écrits en parallèle par des agents « coder » sur des fichiers disjoints, à partir du contrat
   d'interfaces `docs/interfaces.md`.

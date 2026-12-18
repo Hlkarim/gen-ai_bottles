@@ -1,7 +1,8 @@
-# Colab (GPU T4): torch, torchvision, numpy, pandas, matplotlib, psutil are preinstalled.
-diffusers>=0.30
-transformers>=4.44
-accelerate>=0.33
+# Colab (GPU T4): torch, torchvision, numpy, pandas, matplotlib, psutil are preinstalled
+# (their versions are recorded in results/bench.json -> env.versions).
+diffusers==0.43.0
+transformers==5.27.1
+accelerate==1.16.0
 # same version as the local app, so models/detector.joblib unpickles identically
 scikit-learn==1.10.0
 joblib==1.6.0

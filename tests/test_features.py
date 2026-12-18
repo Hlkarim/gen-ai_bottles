@@ -34,3 +34,11 @@ def test_deterministic_and_batch_invariant():
     b = fx.global_features(imgs, batch_size=1)
     assert np.allclose(a, b, atol=1e-4)
     assert np.array_equal(fx.patch_features(imgs), fx.patch_features(imgs))
+
+
+def test_frozen_eval_and_dims():  # F1
+    fx = _fx()
+    assert not fx.net.training
+    assert all(not p.requires_grad for p in fx.net.parameters())
+    assert fx.backbone_name == "resnet18" and fx.dim == 384
+    assert fx.global_features(_imgs(1)).shape[1] == fx.dim

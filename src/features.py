@@ -20,6 +20,8 @@ class FeatureExtractor:
         weights = models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None
         net = models.resnet18(weights=weights)
         self.device = device
+        self.backbone_name = "resnet18"
+        self.dim = 384
         self.image_size = image_size
         self.net = net.eval().to(device)
         for p in self.net.parameters():

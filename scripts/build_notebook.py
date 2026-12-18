@@ -48,9 +48,12 @@ if not (WORK / 'data' / 'bottle').exists():
     (WORK / 'data').mkdir(parents=True, exist_ok=True)
     with tarfile.open(DRIVE / 'bottle.tar.xz') as tf:
         tf.extractall(WORK / 'data', filter='data')
-# reprise : partitions déjà figées lors d'une session précédente
+# reprise après déconnexion : partitions figées, images synthétiques et résultats déjà produits
 if (DRIVE / 'splits.json').exists() and not (WORK / 'data' / 'splits.json').exists():
     shutil.copy(DRIVE / 'splits.json', WORK / 'data' / 'splits.json')
+for sub in ('results', 'models', 'report'):
+    if (DRIVE / sub).exists() and not (WORK / sub).exists():
+        shutil.copytree(DRIVE / sub, WORK / sub)
 os.chdir(WORK)
 print(sorted(p.name for p in (WORK / 'data' / 'bottle').iterdir()))
 """)
@@ -74,12 +77,13 @@ print(json.dumps(env_info(), indent=2))
 assert DEVICE == 'cuda', 'Activer le GPU T4 (Exécution > Modifier le type d’exécution)'
 
 def sync():
-    '''Copie results/, models/, report/ et splits.json sur Drive (sans images synthétiques ni cache).'''
+    '''Copie results/ (images synthétiques comprises, pour la reprise), models/, report/ et splits.json
+    sur VOTRE Drive privé. Les images dérivées de MVTec ne doivent pas être redistribuées.'''
     for sub in ('results', 'models', 'report'):
         src = WORK / sub
         if src.exists():
             shutil.copytree(src, DRIVE / sub, dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns('synthetic', 'features_cache.npz'))
+                            ignore=shutil.ignore_patterns('features_cache.npz'))
     if paths.splits.exists():
         shutil.copy(paths.splits, DRIVE / 'splits.json')
 
@@ -106,96 +110,129 @@ show([load_image(paths.category_root / r.path) for r in td], [r.defect for r in 
 sync()
 """)
 
-md("## 4. Grille d'étude (graine, étapes, force, température)")
+md("## 4. Grille d'étude : chaque réglage × chaque graine")
 code("""
-grid = P.StudyGrid(n_per_run=30)
+grid = P.StudyGrid(n_per_run=20)
 for fam in grid.families:
-    print(fam, len(grid.runs(fam)), 'runs :', grid.runs(fam))
+    print(fam, ':', len(grid.settings(fam)), 'réglages ×', len(grid.seeds), 'graines =', len(grid.runs(fam)), 'runs')
+print('taille d’un ensemble sélectionné et des baselines :', grid.n_baseline)
+MANIFEST = paths.results / 'synthetic_manifest.json'
+RESUME = MANIFEST.exists()
+print('Reprise depuis un manifeste existant :', RESUME)
 """)
 
-md("## 5. Famille 1 — VAE convolutionnel")
+md("## 5. Famille 1 — VAE convolutionnel (+ contrôle « VAE normal »)")
 code("""
 from src.evaluate import Bench
+from src.config import read_json
 stages = {}
-with Bench('vae') as b:
-    vae_items, vae_hist = P.stage_generate_vae(paths, splits, grid, DEVICE)
-stages['generate_vae'] = b.result
-print(b.result, len(vae_items), 'images')
-plt.plot(vae_hist); plt.xlabel('époque'); plt.ylabel('perte'); plt.title('VAE'); plt.show()
-sel = vae_items[:8]
-show([load_image(WORK / it['path']) for it in sel], [f"{it['defect']} T={it['temperature']}" for it in sel])
-torch.cuda.empty_cache(); gc.collect()
+if RESUME:
+    items = read_json(MANIFEST)['items']
+    missing = [it['path'] for it in items if not (WORK / it['path']).exists()]
+    assert not missing, f'{len(missing)} images manquantes : relancer sans reprise'
+else:
+    with Bench('vae') as b:
+        vae_items, vae_hist = P.stage_generate_vae(paths, splits, grid, DEVICE)
+    stages['generate_vae'] = b.result
+    print(b.result, len(vae_items), 'images')
+    plt.plot(vae_hist); plt.xlabel('époque'); plt.ylabel('perte'); plt.title('VAE'); plt.show()
+    sel = [it for it in vae_items if it['label'] == 1][:8]
+    show([load_image(WORK / it['path']) for it in sel], [f"{it['defect']} T={it['temperature']}" for it in sel])
+    torch.cuda.empty_cache(); gc.collect()
 """)
 
-md("## 6. Famille 2 — Diffusion (inpainting Stable Diffusion 1.5)")
+md("## 6. Famille 2 — Diffusion (inpainting SD 1.5, recomposé sur l'original) + baselines sans IA générative")
 code("""
-with Bench('diffusion') as b:
-    diff_items = P.stage_generate_diffusion(paths, splits, grid, DEVICE)
-stages['generate_diffusion'] = b.result
-print(b.result, len(diff_items), 'images')
-sel = diff_items[:8]
-show([load_image(WORK / it['path']) for it in sel],
-     [f"{it['defect']} st={it['steps']} s={it['strength']}" for it in sel])
-items = vae_items + diff_items
-P.save_manifest(paths, items)
-gc.collect(); torch.cuda.empty_cache()
-P.save_bench(paths, stages); sync()
+if not RESUME:
+    with Bench('diffusion') as b:
+        diff_items = P.stage_generate_diffusion(paths, splits, grid, DEVICE)
+    stages['generate_diffusion'] = b.result
+    print(b.result, len(diff_items), 'images')
+    sel = [it for it in diff_items if it['label'] == 1][:8]
+    show([load_image(WORK / it['path']) for it in sel],
+         [f"{it['defect']} st={it['steps']} s={it['strength']}" for it in sel])
+    gc.collect(); torch.cuda.empty_cache()
+    with Bench('baselines') as b:
+        base_items = P.stage_generate_baselines(paths, splits, grid)
+    stages['generate_baselines'] = b.result
+    items = vae_items + diff_items + base_items
+    P.save_manifest(paths, items)
+    P.save_bench(paths, stages); sync()
+for fam in ('copypaste', 'augment'):
+    sel = [it for it in items if it['family'] == fam][:6]
+    show([load_image(WORK / it['path']) for it in sel], [f"{fam} {it['defect']}" for it in sel])
+ctrl = [it for it in items if it['label'] == 0][:6]
+show([load_image(WORK / it['path']) for it in ctrl], [f"contrôle {it['family']}" for it in ctrl])
 """)
 
-md("## 7. Embeddings (ResNet-18 gelé) et étude des paramètres sur `val`")
+md("## 7. Embeddings (ResNet-18 gelé) et étude des paramètres sur `val` (moyenne sur les graines)")
 code("""
 with Bench('features') as b:
     feats = P.stage_features(paths, splits, items, DEVICE)
 stages['features'] = b.result
 with Bench('study') as b:
-    study = P.stage_study(paths, feats, items, grid)
+    study = P.stage_study(paths, feats, items, grid)   # ne voit aucune donnée de test
 stages['study'] = b.result
+settings = pd.DataFrame(study['settings']).drop(columns='run_keys')
+print('AUROC val de real_only (référence) :', round(study['baseline_val_auroc'], 3))
+display(settings.sort_values(['family', 'val_auroc_mean'], ascending=[True, False]))
+print('Sélection (val) :', {f: {k: v for k, v in s.items() if k != 'run_keys'} for f, s in study['selection'].items()})
 runs = pd.DataFrame(study['runs'])
-display(runs.sort_values(['family', 'val_auroc'], ascending=[True, False]))
-print('Sélection (val) :', json.dumps(study['selection'], indent=2))
-fig, axes = plt.subplots(1, 3, figsize=(14, 3.5))
-d = runs[(runs.family == 'diffusion') & (runs.seed == 0)]
+fig, axes = plt.subplots(1, 3, figsize=(15, 3.6))
+d = settings[settings.family == 'diffusion']
 for st, g in d.groupby('steps'):
-    axes[0].plot(g.strength, g.val_auroc, marker='o', label=f'{st} étapes')
-axes[0].set(title='Diffusion : force × étapes', xlabel='strength', ylabel='AUROC val'); axes[0].legend()
-v = runs[(runs.family == 'vae') & (runs.seed == 0)]
-axes[1].plot(v.temperature, v.val_auroc, marker='o'); axes[1].set(title='VAE : température', xlabel='T')
-for fam, g in runs.groupby('family'):
-    axes[2].scatter([fam] * len(g[g.seed >= 0]), g.val_auroc)
-axes[2].set(title='Dispersion des runs (dont graines)')
-plt.tight_layout(); plt.show()
+    axes[0].errorbar(g.strength, g.val_auroc_mean, yerr=g.val_auroc_sd, marker='o', capsize=3, label=f'{st} étapes')
+axes[0].axhline(study['baseline_val_auroc'], ls='--', c='k', label='real_only')
+axes[0].set(title='Diffusion : force × étapes (moy ± ET sur graines)', xlabel='strength', ylabel='AUROC val')
+axes[0].legend(fontsize=7)
+v = settings[settings.family == 'vae']
+axes[1].errorbar(v.temperature, v.val_auroc_mean, yerr=v.val_auroc_sd, marker='o', capsize=3)
+axes[1].axhline(study['baseline_val_auroc'], ls='--', c='k')
+axes[1].set(title='VAE : température', xlabel='T')
+for i, (fam, g) in enumerate(runs.groupby('family')):
+    axes[2].scatter(g.seed + 0.1 * i, g.val_delta, label=fam, alpha=.7)
+axes[2].axhline(0, c='k', lw=.8); axes[2].set(title='Effet de la graine : Δ AUROC val par run', xlabel='graine')
+axes[2].legend(); plt.tight_layout(); plt.show()
+d2 = runs[runs.family == 'diffusion']
+plt.scatter(d2.effective_steps, d2.val_auroc); plt.xlabel('étapes effectives = steps × strength')
+plt.ylabel('AUROC val'); plt.title('Diffusion : étapes effectives'); plt.show()
 P.save_bench(paths, stages); sync()
 """)
 
-md("## 8. Évaluation finale — une seule fois sur le `test` réel")
+md("## 8. Évaluation finale — une seule fois sur le `test` réel (verrou anti-réévaluation)")
 code("""
-out = P.stage_evaluate(paths, splits, feats, study)
+out = P.stage_evaluate(paths, splits, feats, study, grid, device=DEVICE)
 stages.update(out['stages'])
 m = out['metrics']
 cols = ('auroc', 'ap', 'f1', 'precision', 'recall')
 table = pd.DataFrame({k: {**{x: v['test'][x] for x in cols}, 'auroc_ci': v['test']['auroc_ci'], **v['n_train']}
                       for k, v in m['scenarios'].items()}).T
 display(table)
-display(pd.DataFrame(m['deltas']).T)
+display(pd.DataFrame(m['deltas']).T.assign(holm=pd.Series(m['holm'])))
+print('Analyse principale pré-déclarée (Δ test de chaque run vs real_only) :')
+display(pd.DataFrame(m['run_level']).T)
+print('Diagnostic de raccourci (AUROC normales synthétiques vs réelles, ~0.5 = pas de raccourci) :', m['shortcut'])
 print('Modèle servi (choisi sur val) :', m['served_scenario'])
 P.save_bench(paths, stages); sync()
 """)
 
 md("## 9. Qualité des images synthétiques, réussites et échecs")
 code("""
-quality = P.stage_quality(paths, feats, items, study)
+quality = P.stage_quality(paths, feats, study)
 display(pd.DataFrame(quality).T)
-ex = json.loads((paths.results / 'examples.json').read_text())
+ex = read_json(paths.results / 'examples.json')
 for kind in ('true_positives', 'false_negatives', 'false_positives'):
     rows = ex[kind]
     if rows:
         print(kind)
         show([load_image(paths.category_root / r['path']) for r in rows],
              [f"{r['defect']} {r['score']:.2f}" for r in rows])
+center = feats['train_global'].mean(0)
 def unit(x):
+    x = x - center
     return x / np.linalg.norm(x, axis=1, keepdims=True)
 for fam, sel in study['selection'].items():
-    idx = study['groups'][sel['run_key']]
+    idx = [i for k in sel['run_keys'] for i in study['groups'][k]]
     sim = (unit(feats['synth_global'][idx]) @ unit(feats['train_defect_global']).T).max(1)
     pick = list(np.argsort(-sim)[:4]) + list(np.argsort(sim)[:4])
     print(fam, ': plus proches des défauts réels (réussites), puis plus éloignées (échecs)')
@@ -210,14 +247,14 @@ report_md = build_report(paths.results)
 issues = verify_report(report_md, paths.results)
 print('Problèmes de traçabilité :', issues or 'aucun')
 paths.report.mkdir(exist_ok=True)
-(paths.report / 'rapport_auto.md').write_text(report_md)
+(paths.report / 'report.md').write_text(report_md, encoding='utf-8')
 print('Statut :', report_status(paths.report, report_md))
 sync()
 """)
 
 md("""
 ## 11. Validation humaine
-Relire `report/rapport_auto.md` (sur Drive), puis valider ici **ou** via l'application (`POST /report/validate`).
+Relire `report/report.md` (sur Drive), puis valider ici **ou** via l'application (`POST /report/validate`).
 """)
 code("""
 from src.report_assistant import validate_report
@@ -225,7 +262,8 @@ REVIEWER = ''   # votre nom
 DECISION = ''   # 'approved' ou 'rejected'
 COMMENT = ''
 if REVIEWER and DECISION:
-    print(validate_report(paths.report, REVIEWER, DECISION, COMMENT))
+    assert not (DECISION == 'approved' and issues), f'Approbation refusée : {issues}'
+    print(validate_report(paths.report, REVIEWER, DECISION, COMMENT, report_md=report_md))
     sync()
 else:
     print('Renseigner REVIEWER et DECISION après relecture.')
@@ -233,10 +271,11 @@ else:
 
 md("## 12. Archive légère des résultats pour le dépôt local")
 code("""
-light = Path('/content/results_light'); shutil.rmtree(light, ignore_errors=True)
+light = WORK.parent / 'results_light'; shutil.rmtree(light, ignore_errors=True)
 for sub in ('results', 'models', 'report'):
     if (WORK / sub).exists():
-        shutil.copytree(WORK / sub, light / sub, ignore=shutil.ignore_patterns('synthetic', 'features_cache.npz'))
+        shutil.copytree(WORK / sub, light / sub,
+                        ignore=shutil.ignore_patterns('synthetic', 'features_cache.npz', '*.png', '.test_lock.json'))
 shutil.copy(paths.splits, light / 'splits.json')
 print(shutil.make_archive(str(DRIVE / 'genai_results_light'), 'zip', light))
 """)

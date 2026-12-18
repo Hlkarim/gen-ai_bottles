@@ -3,17 +3,39 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
 
-from src.evaluate import Bench, bootstrap_ci, choose_threshold, compute_metrics, paired_bootstrap_delta
+from src.evaluate import (
+    Bench,
+    bootstrap_ci,
+    choose_threshold,
+    compute_metrics,
+    holm,
+    paired_bootstrap_delta,
+)
 
 Y = np.array([0, 0, 0, 1, 1, 1])
 S = np.array([0.1, 0.2, 0.6, 0.4, 0.7, 0.9])
 
 
-def test_choose_threshold_toy():
-    # t=0.4: tp=3 fp=1 -> F1=0.857 ; t=0.7: tp=2 fp=0 fn=1 -> 0.8
-    assert choose_threshold(Y, S) == 0.4
+def test_choose_threshold_youden_midpoint():  # E1
+    # t=0.4 and t=0.7 tie at J=2/3 -> lowest (0.4); midpoint with next lower score 0.2 is 0.3
+    assert abs(choose_threshold(Y, S) - 0.3) < 1e-12
+    # perfectly separable: J=1 at 0.8; midpoint with 0.2 -> 0.5
+    assert abs(choose_threshold(np.array([0, 0, 1, 1]), np.array([0.1, 0.2, 0.8, 0.9])) - 0.5) < 1e-12
+
+
+def test_choose_threshold_f1_rule_and_no_lower_score():  # E1
+    assert abs(choose_threshold(Y, S, rule="f1") - 0.3) < 1e-12  # F1 best at 0.4 -> midpoint 0.3
     assert choose_threshold(np.array([0, 1]), np.array([0.5, 0.5])) == 0.5
+
+
+def test_youden_is_prevalence_free():  # E1
+    rng = np.random.default_rng(0)
+    neg, pos = rng.normal(0, 1, 400), rng.normal(2, 1, 400)
+    y1, s1 = np.r_[np.zeros(400), np.ones(400)], np.r_[neg, pos]
+    y2, s2 = np.r_[np.zeros(400), np.ones(40)], np.r_[neg, pos[:40]]
+    assert abs(choose_threshold(y1, s1) - choose_threshold(y2, s2)) < 1.0
 
 
 def test_metrics_hand_computed():
@@ -62,3 +84,30 @@ def test_bench_keys():
         sum(range(1000))
     assert set(b.result) == {"seconds", "peak_ram_gb", "peak_vram_gb"}
     assert b.result["seconds"] >= 0 and b.result["peak_ram_gb"] > 0
+
+
+def test_stratified_bootstrap_never_nan():  # E2
+    y = np.r_[np.zeros(30), np.ones(2)]
+    s = np.r_[np.random.default_rng(0).normal(0, 1, 30), [1.0, 2.0]]
+    lo, hi = bootstrap_ci(y, s, n_boot=200)
+    assert np.isfinite(lo) and np.isfinite(hi) and lo <= hi
+    r = paired_bootstrap_delta(y, s, -s, n_boot=200)
+    assert all(np.isfinite(r[k]) for k in ("delta", "ci_low", "ci_high", "p_le_0"))
+    assert r["n_boot"] == 200
+
+
+def test_bootstrap_single_class_is_nan_not_crash():  # E2
+    y = np.zeros(10)
+    s = np.arange(10.0)
+    lo, hi = bootstrap_ci(y, s, n_boot=10)
+    assert np.isnan(lo) and np.isnan(hi)
+    r = paired_bootstrap_delta(y, s, s, n_boot=10)
+    assert np.isnan(r["delta"]) and set(r) >= {"delta", "ci_low", "ci_high", "p_le_0", "n_boot"}
+
+
+def test_holm_known_values():  # E3
+    adj = holm({"a": 0.01, "b": 0.04, "c": 0.03})
+    assert adj == pytest.approx({"a": 0.03, "b": 0.06, "c": 0.06})
+    assert holm({"x": 0.9}) == {"x": 0.9}
+    assert holm({"a": 0.5, "b": 0.6})["b"] == 1.0
+    assert holm({}) == {}
