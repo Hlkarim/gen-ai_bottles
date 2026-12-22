@@ -1,0 +1,34 @@
+# Environnement
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+
+# Données MVTec AD (licence CC BY-NC-SA, non redistribuées)
+data/
+
+# Modèles, artefacts lourds, builds
+models/
+dist/
+results/synthetic/
+results/features_cache.npz
+results/.test_lock.json
+*.joblib
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npz
+*.npy
+*.pkl
+*.zip
+*.tar.xz
+
+# Validation humaine (contient un nom)
+report/validation.json
+
+# Secrets
+.env
+.env.*

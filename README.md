@@ -1,86 +1,111 @@
-# GenAI Quality Lab — défauts synthétiques pour l'inspection industrielle
+# GenAI Quality Lab
 
-**Question** : les défauts synthétiques (diffusion, VAE) améliorent-ils la détection de défauts sur des images
-réelles inédites (MVTec AD, `bottle`) ? Une réponse négative démontrée rigoureusement est recevable.
+Mini-projet de Master 2 IA générative.
 
-Documents : [plan et jalons](docs/PLAN.md) · [spécification testable](docs/spec.md) ·
-[architecture](docs/architecture.md) · [ADR](docs/adr/README.md) · [contrat d'interfaces](docs/interfaces.md).
-Énoncé du cours : `01_Enonce_Mini_Projet.pdf`, `02_Ressources_Scientifiques.pdf`, `04_README.md`.
+**Question :** des défauts synthétiques améliorent-ils la détection de défauts sur des images réelles jamais vues ?
 
-## Arborescence
+**Cadre :** MVTec AD, catégorie `bottle`, avec seulement 12 défauts réels disponibles pour l'entraînement.
+
+## Résultat
+
+Non, pas de gain démontré qui vienne du modèle génératif.
+
+| Scénario (test réel : 36 défauts, 20 normales) | AUROC |
+|---|---|
+| PatchCore-lite (aucun défaut, référence) | 1,000 |
+| Défauts réels seuls (`real_only`) | 0,963 |
+| + défauts diffusion (SD 1.5 inpainting) | 0,943 |
+| + défauts VAE | 0,994 |
+| + copier-coller de défauts réels (sans IA) | 0,992 |
+| + augmentations classiques (sans IA) | 0,957 |
+
+- **Diffusion :** non concluant. L'intervalle de confiance du gain est trop large pour trancher.
+- **VAE :** gain non significatif après correction de Holm.
+- **Copier-coller :** fait aussi bien que le VAE.
+- **Raccourci :** les images VAE se distinguent des vraies images (diagnostic de raccourci à 0,997).
+
+Détails : [rapport technique](report/rapport_technique.md).
+
+## Contenu
+
 ```text
-src/            data (partitions figées), generate_diffusion, generate_vae, features, detect,
-                evaluate, quality, report_assistant, pipeline (orchestration)
-app/            API FastAPI + page HTML (soumettre une image, résultats, rapport, validation)
-tests/          tests pytest sur images factices (aucune donnée réelle)
-notebooks/      GenAI_Quality_Lab_Colab.ipynb (version Drive) ;
-                GenAI_Quality_Lab_Colab_standalone_execute.ipynb (notebook exécuté, sorties et figures)
-scripts/        build_notebook.py, make_bundle.sh
-docs/           plan, spec, architecture, ADR
-data/           hors git (licence MVTec)      results/  métriques JSON
-report/         rapport_technique.md, report.md (rapport vérifié), figures/ (extraites du notebook exécuté)
+src/         code : données, génération (diffusion, VAE, baselines), détection, évaluation, rapport
+app/         API FastAPI + page web (analyser une image, résultats, rapport, validation)
+tests/       tests pytest sur images factices
+notebooks/   notebook Colab, dont la version exécutée avec toutes les sorties
+results/     résultats chiffrés (JSON) de l'exécution du 18/12/2026
+report/      rapport technique, rapport automatique vérifié, figures
+docs/        plan, spécification, architecture, décisions (ADR)
+scripts/     construction du notebook et du paquet de code pour Colab
 ```
 
-## 1. Installation locale (tests, application)
+## Installation
+
+Python 3.12 et [uv](https://docs.astral.sh/uv/) :
+
 ```bash
-uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-dev.txt
-.venv/bin/python -m pytest          # tests
-.venv/bin/ruff check .              # lint
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
-## 2. Exécution des expériences sur Colab
-**Version autonome (utilisée pour les résultats de `results/`)** — aucune connexion à Google Drive :
+## Tests
+
 ```bash
-scripts/make_bundle.sh && .venv/bin/python scripts/build_standalone.py 10
+.venv/bin/python -m pytest
+.venv/bin/ruff check .
 ```
-Ouvrir `dist/GenAI_Quality_Lab_Colab_standalone.ipynb` dans Colab (GPU **T4**), « Tout exécuter » (≈ 35 min).
-Le code est intégré au notebook ; les données viennent de la copie Hugging Face `foersben/mvtec-ad`
-(révision figée, effectifs vérifiés : 209 / 83 / 63) ; la dernière cellule télécharge `genai_results_light.zip`,
-à extraire à la racine (`results/`, `models/`, `report/`, puis `splits.json` → `data/splits.json`).
 
-**Version Drive** (reprise après déconnexion) : déposer le bundle (et, si possible, `bottle.tar.xz` du site
-officiel) dans `MyDrive/GenAI_Quality_Lab/`, ouvrir `notebooks/GenAI_Quality_Lab_Colab.ipynb`, tout exécuter.
+## Application
 
-**Résultats** : `results/*.json` (run du 18/12/2026, voir `results/run_info.json`), rapport vérifié
-`report/report.md` (validé par l'étudiant le 18/12/2026), rapport technique `report/rapport_technique.md`,
-notebook exécuté `notebooks/GenAI_Quality_Lab_Colab_standalone_execute.ipynb`.
-
-## 3. Application
 ```bash
-.venv/bin/uvicorn app.main:app --port 8000     # http://127.0.0.1:8000  (doc API : /docs)
+.venv/bin/uvicorn app.main:app --port 8000
 ```
-`POST /predict` (PNG/JPEG ≤ 10 Mo) · `GET /results` · `GET /report` (export Markdown) ·
-`POST /report/validate` (validation humaine). Le modèle servi est `models/detector.joblib`
-(scénario choisi sur la validation). Au premier appel, torchvision télécharge les poids ImageNet de ResNet-18.
 
-## Protocole (résumé)
-- Partitions figées **avant** toute génération (`data/splits.json`, empreinte SHA-256) :
-  `train` (normales), `train_defect` (4 défauts réels par type), `val`, `test`.
-- Garde anti-fuite : toute génération refuse une image de `test` (par chemin et par contenu).
-- Génération : inpainting SD 1.5 (étapes × force × graine) et VAE (température × graine).
-- Détection : ResNet-18 gelé ; PatchCore-lite (référence), régression logistique `real_only`,
-  `real_plus_<famille>`, `synth_only_<famille>`. Paramètres et seuil choisis sur `val`,
-  `test` évalué une seule fois ; IC bootstrap et différence appariée d'AUROC.
-- Rapport : chaque nombre porte sa clé source (`valeur⟦fichier.clé⟧`) et est vérifié automatiquement ;
-  statut brouillon tant qu'un humain ne l'a pas validé.
+Ouvrir http://127.0.0.1:8000 dans le navigateur. La documentation de l'API est sur `/docs`.
 
-## Reproductibilité
-Graine globale `SEED=42` (`src/config.py`) ; graines par image `run_seed·10000 + i` ; versions dans
-`requirements*.txt` ; matériel, durées, RAM et VRAM dans `results/bench.json` ; SHA git dans chaque JSON.
+| Route | Rôle |
+|---|---|
+| `POST /predict` | analyse une image (PNG ou JPEG, 10 Mo max) |
+| `GET /results` | résultats chiffrés |
+| `GET /report` | export du rapport (Markdown) |
+| `POST /report/validate` | validation humaine du rapport |
 
-## Licences et ressources externes
-| Ressource | Licence / source |
-|-----------|------------------|
-| MVTec AD | CC BY-NC-SA 4.0 — non redistribué (hors git) |
-| Figures `report/figures/`, notebook exécuté | vignettes dérivées de MVTec AD, CC BY-NC-SA 4.0, usage académique non commercial |
-| `stable-diffusion-v1-5/stable-diffusion-inpainting` | CreativeML OpenRAIL-M (Hugging Face) |
-| ResNet-18 ImageNet (torchvision) | BSD-3-Clause (code), poids torchvision |
-| PatchCore (Roth et al., 2022) | idée réimplémentée de façon simplifiée, pas de code copié |
-| diffusers, PyTorch, scikit-learn, FastAPI | Apache-2.0 / BSD / BSD / MIT |
+Le modèle servi est `models/detector.joblib`. Il n'est pas versionné, car trop lourd : il sort du notebook Colab.
 
-## Déclaration d'utilisation d'outils d'IA
-Le code, les tests et la documentation ont été produits avec **Claude Code (Anthropic)**, sous la direction
-de l'étudiant : un agent principal a conçu le plan et les interfaces, des agents secondaires ont écrit des
-modules en parallèle, puis des agents de revue (Python, ML, sécurité, tests) les ont relus. Les résultats
-chiffrés proviennent exclusivement de l'exécution du notebook ; le rapport final doit être relu et validé
-par l'étudiant (`POST /report/validate`). Tout reste de la responsabilité de l'étudiant.
+## Relancer les expériences (Google Colab, GPU T4, environ 35 min)
+
+```bash
+scripts/make_bundle.sh
+.venv/bin/python scripts/build_standalone.py 10
+```
+
+1. Ouvrir `dist/GenAI_Quality_Lab_Colab_standalone.ipynb` dans Colab, en GPU T4.
+2. Lancer « Tout exécuter ».
+3. Les données viennent d'une copie Hugging Face de MVTec AD, à une version figée.
+4. La dernière cellule télécharge `genai_results_light.zip`. L'extraire à la racine du projet.
+
+## Protocole
+
+- Les partitions `train`, `train_defect`, `val` et `test` sont figées avant toute génération, avec une empreinte SHA-256.
+- Aucune image de test ne sert à générer ou à entraîner. Le code le vérifie.
+- Les réglages et le seuil de décision sont choisis sur `val`. Le test n'est évalué qu'une fois.
+- Les comparaisons utilisent des IC bootstrap appariés, avec une correction de Holm sur les 6 comparaisons principales.
+- Chaque nombre du rapport automatique renvoie à sa source JSON et est vérifié.
+
+Graine globale : 42. Versions : `requirements*.txt`. Matériel, durées, RAM et VRAM : `results/bench.json`.
+
+## Licences
+
+| Ressource | Licence |
+|---|---|
+| MVTec AD | CC BY-NC-SA 4.0 : données non incluses dans le dépôt |
+| Figures du rapport | dérivées de MVTec AD, CC BY-NC-SA 4.0, usage académique |
+| Stable Diffusion 1.5 inpainting | CreativeML OpenRAIL-M |
+| ResNet-18 (torchvision) | BSD-3-Clause |
+| PyTorch, diffusers, scikit-learn, FastAPI | BSD / Apache-2.0 / BSD / MIT |
+
+PatchCore (Roth et al., 2022) est réimplémenté de façon simplifiée. Aucun code n'est copié.
+
+## Utilisation d'outils d'IA
+
+Le développement a été assisté par Claude Code (Anthropic), sous la direction de l'étudiant. Les résultats proviennent uniquement de l'exécution réelle du notebook. L'étudiant a relu et validé le rapport. Le détail figure au § 10 du rapport technique.
