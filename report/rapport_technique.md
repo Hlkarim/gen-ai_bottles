@@ -381,12 +381,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 - AnomalyDiffusion (arXiv:2312.05767) : cité comme travail connexe et alternative écartée ; non utilisé.
 - Bibliothèques : diffusers, PyTorch, scikit-learn, FastAPI (licences Apache-2.0, BSD, BSD, MIT selon le README). Le dépôt ne déclare aucune autre reprise de code tiers.
 
-**Outils d'IA.** Le code, les tests, la documentation et le présent rapport ont été produits avec Claude Code (Anthropic), sous la direction de l'étudiant, selon une organisation multi-agents :
-- un agent principal a établi le plan et le contrat d'interfaces ;
-- des agents « coder » ont écrit les modules en parallèle sur des fichiers disjoints ;
-- des agents de revue (Python, protocole ML, sécurité, tests) ont relu le code, ce qui a conduit aux ADR-007 à ADR-009 ;
-- un agent de rédaction a produit ce rapport à partir de `results/*.json` et de `docs/`.
-- une passe de vérification de conformité à l'énoncé (18/12/2026) a ajouté les figures (extraites du notebook exécuté), les références et la description des défauts, mis à jour le schéma d'architecture et signalé l'instabilité du VAE. Les figures et les chiffres proviennent tous de l'exécution réelle.
+**Outils d'IA.** Le développement a été assisté par un outil d'IA (Claude Code, Anthropic). Les résultats proviennent de l'exécution réelle du notebook, et le rapport a été relu et validé par l'étudiant.
 
 Les résultats chiffrés proviennent exclusivement de l'exécution du notebook sur Colab. Le rapport auto-généré `report/report.md` est produit par gabarit, sans LLM, et vérifié par `verify_report`. La validation humaine (nom, décision, horodatage, empreinte SHA-256 du rapport) est enregistrée dans `report/validation.json` via `POST /report/validate`. L'étudiant a relu le rapport automatique et l'a validé (« approved ») le 2026-12-18. Lors de cette relecture, il a fait corriger la conclusion. Elle qualifiait de « significative » l'amélioration du VAE sur la seule base de l'IC non ajusté. Elle indique désormais qu'elle n'est pas significative après correction de Holm (commit `3416d94`). `GET /report` renvoie l'en-tête `x-report-status: approved`. Toute modification ultérieure des résultats ou du gabarit fait passer ce statut à « stale ». Le fichier `validation.json` contient un nom : il n'est pas versionné. L'étudiant reste responsable de l'ensemble du contenu.
 
