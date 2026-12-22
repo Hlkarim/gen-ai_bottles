@@ -105,7 +105,3 @@ Graine globale : 42. Versions : `requirements*.txt`. Matériel, durées, RAM et 
 | PyTorch, diffusers, scikit-learn, FastAPI | BSD / Apache-2.0 / BSD / MIT |
 
 PatchCore (Roth et al., 2022) est réimplémenté de façon simplifiée. Aucun code n'est copié.
-
-## Utilisation d'outils d'IA
-
-Le développement a été assisté par Claude Code (Anthropic), sous la direction de l'étudiant. Les résultats proviennent uniquement de l'exécution réelle du notebook. L'étudiant a relu et validé le rapport. Le détail figure au § 10 du rapport technique.
