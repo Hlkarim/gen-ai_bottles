@@ -2,7 +2,9 @@
 
 **Rapport technique — mini-projet « GenAI Quality Lab » (Master 2, IA générative)**
 
-Expériences exécutées sur Google Colab le 2026-12-18 (`results/run_info.json`). Tous les nombres proviennent des fichiers `results/*.json` ; leur provenance est donnée en annexe A. Les figures sont extraites du notebook exécuté (`notebooks/GenAI_Quality_Lab_Colab_standalone_execute.ipynb`). Le rapport automatique `report/report.md` a été relu et validé par l'étudiant, en dernier lieu le 2026-12-23 (§ 10).
+**Binôme : Merouane RAHMOUN et Abdelkarim HADDAD**
+
+Expériences exécutées sur Google Colab le 2026-12-18 (`results/run_info.json`). Tous les nombres proviennent des fichiers `results/*.json` ; leur provenance est donnée en annexe A. Les figures sont extraites du notebook exécuté (`notebooks/GenAI_Quality_Lab_Colab_standalone_execute.ipynb`). Le rapport automatique `report/report.md` a été relu et validé par le binôme, en dernier lieu le 2026-12-23 (§ 10).
 
 ---
 
@@ -381,9 +383,9 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 - AnomalyDiffusion (arXiv:2312.05767) : cité comme travail connexe et alternative écartée ; non utilisé.
 - Bibliothèques : diffusers, PyTorch, scikit-learn, FastAPI (licences Apache-2.0, BSD, BSD, MIT selon le README). Le dépôt ne déclare aucune autre reprise de code tiers.
 
-**Outils d'IA.** Le développement a été assisté par un outil d'IA (Claude Code, Anthropic). Les résultats proviennent de l'exécution réelle du notebook, et le rapport a été relu et validé par l'étudiant.
+**Outils d'IA.** Le développement a été assisté par un outil d'IA (Claude Code, Anthropic). Les résultats proviennent de l'exécution réelle du notebook, et le rapport a été relu et validé par le binôme.
 
-Les résultats chiffrés proviennent exclusivement de l'exécution du notebook sur Colab. Le rapport auto-généré `report/report.md` est produit par gabarit, sans LLM, et vérifié par `verify_report`. La validation humaine (nom, décision, horodatage, empreinte SHA-256 du rapport) est enregistrée dans `report/validation.json` via `POST /report/validate`. L'étudiant a relu le rapport automatique et l'a validé (« approved ») le 2026-12-18, puis de nouveau le 2026-12-23 après l'ajout des recommandations (§ 12). Lors de cette relecture, il a fait corriger la conclusion. Elle qualifiait de « significative » l'amélioration du VAE sur la seule base de l'IC non ajusté. Elle indique désormais qu'elle n'est pas significative après correction de Holm (commit `3416d94`). `GET /report` renvoie l'en-tête `x-report-status: approved`. Toute modification ultérieure des résultats ou du gabarit fait passer ce statut à « stale ». Le fichier `validation.json` contient un nom : il n'est pas versionné. L'étudiant reste responsable de l'ensemble du contenu.
+Les résultats chiffrés proviennent exclusivement de l'exécution du notebook sur Colab. Le rapport auto-généré `report/report.md` est produit par gabarit, sans LLM, et vérifié par `verify_report`. La validation humaine (nom, décision, horodatage, empreinte SHA-256 du rapport) est enregistrée dans `report/validation.json` via `POST /report/validate`. Le binôme a relu le rapport automatique. Merouane RAHMOUN l'a validé (« approved ») le 2026-12-18, puis de nouveau le 2026-12-23 après l'ajout des recommandations (§ 12). Lors de cette relecture, il a fait corriger la conclusion. Elle qualifiait de « significative » l'amélioration du VAE sur la seule base de l'IC non ajusté. Elle indique désormais qu'elle n'est pas significative après correction de Holm (commit `3416d94`). `GET /report` renvoie l'en-tête `x-report-status: approved`. Toute modification ultérieure des résultats ou du gabarit fait passer ce statut à « stale ». Le fichier `validation.json` contient un nom : il n'est pas versionné. Le binôme reste responsable de l'ensemble du contenu.
 
 ## Références
 

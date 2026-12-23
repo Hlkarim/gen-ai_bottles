@@ -2,6 +2,8 @@
 
 Mini-projet de Master 2 IA générative.
 
+**Binôme :** Merouane RAHMOUN et Abdelkarim HADDAD.
+
 **Question :** des défauts synthétiques améliorent-ils la détection de défauts sur des images réelles jamais vues ?
 
 **Cadre :** MVTec AD, catégorie `bottle`, avec seulement 12 défauts réels disponibles pour l'entraînement.
