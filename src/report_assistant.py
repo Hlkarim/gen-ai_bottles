@@ -34,6 +34,7 @@ from src.report_extra import (
     settings_block,
     shortcut_block,
 )
+from src.report_reco import recommendations
 
 __all__ = ["build_report", "conclude", "load_results", "report_status", "resolve", "validate_report",
            "verify_report"]
@@ -41,7 +42,7 @@ __all__ = ["build_report", "conclude", "load_results", "report_status", "resolve
 BARE_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
 SEPARATOR_RE = re.compile(r"^\s*\|?[\s:\-|]+\|?\s*$")
 HEADING_RE = re.compile(r"^## (\d+)\.")
-CHECKED_SECTIONS = range(4, 10)
+CHECKED_SECTIONS = (*range(4, 10), 12)
 DECISIONS = ("approved", "rejected")
 TRAIN_KEYS = ("normal", "real_defect", "synthetic")
 RUN_KEYS = ("seed", "steps", "strength", "temperature", "val_auroc", "val_ap", "n")
@@ -211,7 +212,8 @@ def build_report(results_dir: Path) -> str:
         section(9, "Ressources", _resources_section(d)),
         section(10, "Limites", LIMITS),
         section(11, "Conclusion", conclusion(d)),
-        section(12, "Statut de validation", status),
+        section(12, "Recommandations", recommendations(d)),
+        section(13, "Statut de validation", status),
     ]
     return "\n".join(parts)
 
@@ -232,7 +234,7 @@ def _bare_numbers(report_md: str) -> list[str]:
 
 
 def verify_report(report_md: str, results_dir: Path, tol: float = 5e-4) -> list[str]:
-    """Return problems: unknown key, value mismatch beyond ``tol``, untagged numbers in sections 4-9."""
+    """Return problems: unknown key, value mismatch beyond ``tol``, untagged numbers (sections 4-9, 12)."""
     data = load_results(results_dir)
     problems: list[str] = []
     for num, key in TAG_RE.findall(report_md):

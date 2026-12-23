@@ -197,6 +197,18 @@ Marge de non-infériorité m = 0.050⟦metrics.margin⟧ (différence d'AUROC).
 - IC larges : peu de normales au test (20⟦metrics.design.test_n_neg⟧ normales).
 - Diagnostic de raccourci pour `vae` : AUROC 0.997⟦metrics.shortcut.vae.auroc⟧ supérieur au seuil, raccourci probable : l'effet mesuré peut venir d'un artefact de génération.
 
-## 12. Statut de validation
+## 12. Recommandations
+
+Recommandations dérivées automatiquement des résultats mesurés (règle et chiffre source pour chacune).
+
+- **Sortir de l'effet plafond.** La référence sans défaut atteint une AUROC de 1.000⟦metrics.scenarios.patchcore.test.auroc⟧ sur le test, et `real_only` vaut 1.000⟦study.baseline_val_auroc⟧ sur la validation. La tâche est presque saturée : un gain des données synthétiques ne peut ni apparaître ni être sélectionné. Refaire l'étude sur une catégorie plus difficile, ou avec moins de défauts réels.
+- **Supprimer la signature de génération `vae`.** Un classifieur sépare ses normales synthétiques des vraies avec une AUROC de 0.997⟦metrics.shortcut.vae.auroc⟧ (seuil 0.700⟦metrics.design.shortcut_limit⟧). Le détecteur peut apprendre l'artefact au lieu du défaut. Appliquer le même post-traitement aux normales et aux défauts synthétiques, et refuser tout générateur qui échoue à ce diagnostic.
+- **Préférer le copier-coller à `vae`.** Selon l'IC non ajusté, `vae` améliore `real_only` (Δ 0.032⟦metrics.contrasts.real_plus_vae_vs_real_only.delta⟧, IC [0.003⟦metrics.contrasts.real_plus_vae_vs_real_only.ci_low⟧ ; 0.071⟦metrics.contrasts.real_plus_vae_vs_real_only.ci_high⟧]), mais ne dépasse pas le copier-coller (Δ 0.003⟦metrics.contrasts.real_plus_vae_vs_real_plus_copypaste.delta⟧, IC [-0.006⟦metrics.contrasts.real_plus_vae_vs_real_plus_copypaste.ci_low⟧ ; 0.017⟦metrics.contrasts.real_plus_vae_vs_real_plus_copypaste.ci_high⟧]). Le copier-coller a pris 7.257⟦bench.stages.generate_baselines.seconds⟧ s, contre 57.713⟦bench.stages.generate_vae.seconds⟧ s pour `vae`.
+- **Agrandir le test pour trancher sur `diffusion`.** L'IC du gain, [-0.108⟦metrics.contrasts.real_plus_diffusion_vs_real_only.ci_low⟧ ; 0.051⟦metrics.contrasts.real_plus_diffusion_vs_real_only.ci_high⟧], est plus large que la marge ±0.050⟦metrics.margin⟧. Le test ne compte que 36⟦metrics.design.test_n_pos⟧ défauts et 20⟦metrics.design.test_n_neg⟧ normales : ajouter des images réelles, ou répéter le tirage des défauts réels.
+- **Rendre les défauts `diffusion` plus marqués.** Une part de 0.933⟦quality.diffusion.memorization_frac⟧ des images reste quasi identique à sa normale source. Étiquetées « défaut », elles brouillent l'apprentissage. Augmenter la force de transformation, ou rejeter les images trop proches de leur source.
+- **Ne pas remplacer les défauts réels par des défauts `diffusion`.** `synth_only_diffusion` dégrade la détection (Δ -0.147⟦metrics.deltas.synth_only_diffusion.delta⟧, IC [-0.289⟦metrics.deltas.synth_only_diffusion.ci_low⟧ ; -0.033⟦metrics.deltas.synth_only_diffusion.ci_high⟧]).
+- **Déploiement.** Servir `patchcore`, le scénario choisi sur la validation. N'ajouter un générateur en production qu'après un gain démontré face aux baselines sans IA générative.
+
+## 13. Statut de validation
 
 Brouillon : non validé. Une relecture humaine (nom, décision, horodatage) est requise.
