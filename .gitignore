@@ -1,10 +1,18 @@
-# Environnement
+# Environnement & packaging local
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+*.egg-info/
+uv.lock
 .DS_Store
+
+# Énoncé / fichiers de cours (hors dépôt)
+01_Enonce_Mini_Projet.pdf
+02_Ressources_Scientifiques.pdf
+03_Starter_Notebook.ipynb
+04_README.md
 
 # Données MVTec AD (licence CC BY-NC-SA, non redistribuées)
 data/

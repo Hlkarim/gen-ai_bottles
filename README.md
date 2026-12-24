@@ -4,106 +4,110 @@ Mini-projet de Master 2 IA générative.
 
 **Binôme :** Merouane RAHMOUN et Abdelkarim HADDAD.
 
-**Question :** des défauts synthétiques améliorent-ils la détection de défauts sur des images réelles jamais vues ?
+**Question :** des défauts synthétiques améliorent-ils la détection de défauts sur des images réelles jamais vues (MVTec AD, catégorie `bottle`, 12 défauts réels en entraînement) ?
 
-**Cadre :** MVTec AD, catégorie `bottle`, avec seulement 12 défauts réels disponibles pour l'entraînement.
+## Résultat principal
 
-## Résultat
+**Non** — aucun gain démontré qui soit attribuable à un modèle génératif.
 
-Non, pas de gain démontré qui vienne du modèle génératif.
+| Scénario (test réel : 36 défauts, 20 normales) | AUROC | F1 |
+|---|---|---|
+| `patchcore` (non supervisé, **modèle servi**) | **1,000** | **0,971** |
+| `real_only` (12 défauts réels seuls) | 0,963 | 0,896 |
+| `real_plus_diffusion` (SD 1.5 inpainting) | 0,943 | 0,800 |
+| `real_plus_vae` (VAE convolutionnel) | 0,994 | 0,941 |
+| `real_plus_copypaste` (copier-coller, sans IA gén.) | 0,992 | 0,925 |
+| `real_plus_augment` (augmentations, sans IA gén.) | 0,957 | 0,928 |
 
-| Scénario (test réel : 36 défauts, 20 normales) | AUROC |
-|---|---|
-| PatchCore-lite (aucun défaut, référence) | 1,000 |
-| Défauts réels seuls (`real_only`) | 0,963 |
-| + défauts diffusion (SD 1.5 inpainting) | 0,943 |
-| + défauts VAE | 0,994 |
-| + copier-coller de défauts réels (sans IA) | 0,992 |
-| + augmentations classiques (sans IA) | 0,957 |
+- **Diffusion :** non concluant (IC trop large).
+- **VAE :** gain non significatif après correction de Holm (`p = 0,120`), équivalent au copier-coller, et fort raccourci d'artefact (`0,997`).
+- Détails complets : [rapport technique](report/rapport_technique.md) et [rapport vérifié](report/report.md).
 
-- **Diffusion :** non concluant. L'intervalle de confiance du gain est trop large pour trancher.
-- **VAE :** gain non significatif après correction de Holm.
-- **Copier-coller :** fait aussi bien que le VAE.
-- **Raccourci :** les images VAE se distinguent des vraies images (diagnostic de raccourci à 0,997).
+---
 
-Détails : [rapport technique](report/rapport_technique.md).
+## Démarrage rapide (application locale)
 
-## Contenu
+> Le modèle prêt à l'emploi (`models/detector.joblib` + `.sha256`) est **déjà inclus** dans le dépôt. **Aucun réentraînement ni jeu de données n'est requis** pour tester l'application.
 
-```text
-src/         code : données, génération (diffusion, VAE, baselines), détection, évaluation, rapport
-app/         API FastAPI + page web (analyser une image, résultats, rapport, validation)
-tests/       tests pytest sur images factices
-notebooks/   notebook Colab, dont la version exécutée avec toutes les sorties
-results/     résultats chiffrés (JSON) de l'exécution du 18/12/2026
-report/      rapport technique, rapport automatique vérifié, figures
-docs/        plan, spécification, architecture, décisions (ADR)
-scripts/     construction du notebook et du paquet de code pour Colab
-```
-
-## Installation
+### 1. Installer l'environnement (une seule fois)
 
 Python 3.12 et [uv](https://docs.astral.sh/uv/) :
 
 ```bash
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r requirements-dev.txt
 ```
 
-## Tests
+- **Linux / macOS :**
+  ```bash
+  uv pip install --python .venv/bin/python -r requirements-dev.txt
+  ```
+- **Windows (PowerShell ou cmd) :**
+  ```powershell
+  uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
+  ```
+
+### 2. Lancer l'application
+
+- **Windows :** double-cliquer sur `scripts\start_app.bat` (ou exécuter `scripts\start_app.bat`).
+- **Linux / macOS :**
+  ```bash
+  ./scripts/start_app.sh
+  ```
+
+Ouvrir **http://127.0.0.1:8000** (documentation OpenAPI : `/docs`).
+
+### Ce que permet l'interface web
+
+1. **Analyse d'image (`POST /predict`)** : soumettre un PNG/JPEG (10 Mo max) et obtenir le verdict (`CONFORME` / `DÉFAUT DÉTECTÉ`), le score, le seuil, le scénario et la latence. Si `data/bottle/` est présent en local, une image de test est présélectionnée automatiquement.
+2. **Assistant conversationnel IA (`POST /chat`, BYOK)** : choisir un fournisseur (OpenAI, Google Gemini `gemini-3.5-flash-lite`, Groq, OpenRouter ou endpoint OpenAI-compatible), saisir votre clé API (conservée **uniquement en mémoire**, jamais écrite sur disque) et poser vos questions sur la méthodologie, les résultats ou la dernière image analysée.
+3. **Résultats & Rapport (`GET /results`, `GET /report`, `POST /report/validate`)** : tableau récapitulatif des scores, export du rapport Markdown et validation humaine.
+
+### Télécharger les données (optionnel)
+
+Les données MVTec AD ne sont pas versionnées (licence CC BY-NC-SA 4.0). Si vous voulez l'image de test présélectionnée ou réexécuter `scripts/export_patchcore.py` :
+
+```bash
+python scripts/download_mvtec_bottle.py
+```
+
+*(Télécharge `bottle` depuis le miroir Hugging Face figé `foersben/mvtec-ad`, nécessite `huggingface_hub`.)*
+
+---
+
+## Structure du projet
+
+```text
+app/         application FastAPI : API, sécurité des uploads, chat BYOK (chat.py) et interface (static/index.html)
+models/      modèle PatchCore-lite pré-entraîné et prêt à servir (detector.joblib + .sha256)
+src/         pipeline ML : données, générateurs (diffusion, VAE, baselines), détection, analyse, rapport
+results/     métriques JSON finales issues de l'exécution complète sur Colab T4
+report/      rapport technique, rapport automatique vérifié et figures
+scripts/     lancement (start_app.sh / .bat), téléchargement des données, export PatchCore, packaging Colab
+notebooks/   notebook Colab exécuté avec toutes les sorties
+docs/        plan, spécification, architecture et décisions (ADR)
+tests/       suite pytest (exécutable sans GPU ni réseau)
+```
+
+## Local vs Colab
+
+- **En local (évaluateur) :** tout fonctionne immédiatement — application web, prédiction (`models/detector.joblib`), chat IA, résultats (`results/`), rapports (`report/`) et tests (`pytest`).
+- **Sur Google Colab (reproduction complète) :** sert uniquement à relancer de zéro la génération par diffusion (SD 1.5, ~24 min sur GPU T4) et le VAE (`notebooks/` + `scripts/make_bundle.sh` + `scripts/build_standalone.py`). Les résultats finaux sont déjà présents dans `results/`.
+
+## Tests et qualité
 
 ```bash
 .venv/bin/python -m pytest
 .venv/bin/ruff check .
 ```
 
-## Application
-
-```bash
-.venv/bin/uvicorn app.main:app --port 8000
-```
-
-Ouvrir http://127.0.0.1:8000 dans le navigateur. La documentation de l'API est sur `/docs`.
-
-| Route | Rôle |
-|---|---|
-| `POST /predict` | analyse une image (PNG ou JPEG, 10 Mo max) |
-| `GET /results` | résultats chiffrés |
-| `GET /report` | export du rapport (Markdown) |
-| `POST /report/validate` | validation humaine du rapport |
-
-Le modèle servi est `models/detector.joblib`. Il n'est pas versionné, car trop lourd : il sort du notebook Colab.
-
-## Relancer les expériences (Google Colab, GPU T4, environ 35 min)
-
-```bash
-scripts/make_bundle.sh
-.venv/bin/python scripts/build_standalone.py 10
-```
-
-1. Ouvrir `dist/GenAI_Quality_Lab_Colab_standalone.ipynb` dans Colab, en GPU T4.
-2. Lancer « Tout exécuter ».
-3. Les données viennent d'une copie Hugging Face de MVTec AD, à une version figée.
-4. La dernière cellule télécharge `genai_results_light.zip`. L'extraire à la racine du projet.
-
-## Protocole
-
-- Les partitions `train`, `train_defect`, `val` et `test` sont figées avant toute génération, avec une empreinte SHA-256.
-- Aucune image de test ne sert à générer ou à entraîner. Le code le vérifie.
-- Les réglages et le seuil de décision sont choisis sur `val`. Le test n'est évalué qu'une fois.
-- Les comparaisons utilisent des IC bootstrap appariés, avec une correction de Holm sur les 6 comparaisons principales.
-- Chaque nombre du rapport automatique renvoie à sa source JSON et est vérifié.
-
-Graine globale : 42. Versions : `requirements*.txt`. Matériel, durées, RAM et VRAM : `results/bench.json`.
-
 ## Licences
 
 | Ressource | Licence |
 |---|---|
-| MVTec AD | CC BY-NC-SA 4.0 : données non incluses dans le dépôt |
+| MVTec AD | CC BY-NC-SA 4.0 (non redistribué dans le dépôt) |
 | Figures du rapport | dérivées de MVTec AD, CC BY-NC-SA 4.0, usage académique |
 | Stable Diffusion 1.5 inpainting | CreativeML OpenRAIL-M |
 | ResNet-18 (torchvision) | BSD-3-Clause |
 | PyTorch, diffusers, scikit-learn, FastAPI | BSD / Apache-2.0 / BSD / MIT |
 
-PatchCore (Roth et al., 2022) est réimplémenté de façon simplifiée. Aucun code n'est copié.
+Usage local de confiance uniquement (`127.0.0.1`) : le modèle est un fichier `joblib` vérifié par empreinte SHA-256 avant chargement.
