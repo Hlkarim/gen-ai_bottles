@@ -312,3 +312,52 @@ def test_validation_logged(tmp_path, client, caplog):  # R3
 
 def test_footer_mentions_localhost(client):  # A4
     assert "127.0.0.1" in client.get("/").text
+
+
+def test_chat_context_and_reply(tmp_path, client, monkeypatch):
+    make_results(tmp_path)
+    ctx_resp = client.get("/chat/context")
+    assert ctx_resp.status_code == 200
+    ctx = ctx_resp.json()["context"]
+    assert "MVTec AD" in ctx and "RÉSULTATS MESURÉS" in ctx
+
+    captured = {}
+
+    def fake_call_llm(*, api_key, endpoint, model, messages, timeout=30.0):
+        captured["api_key"] = api_key
+        captured["endpoint"] = endpoint
+        captured["model"] = model
+        captured["messages"] = messages
+        return "Réponse de test."
+
+    monkeypatch.setattr("app.main.call_llm", fake_call_llm)
+    r = client.post(
+        "/chat",
+        json={
+            "provider": "openai",
+            "api_key": "sk-test-123",
+            "messages": [{"role": "user", "content": "Résume la méthodologie"}],
+        },
+    )
+    assert r.status_code == 200
+    assert r.json() == {"reply": "Réponse de test.", "provider": "openai", "model": "gpt-4o-mini"}
+    assert captured["messages"][0]["role"] == "system"
+    assert "MVTec AD" in captured["messages"][0]["content"]
+    assert captured["messages"][1]["content"] == "Résume la méthodologie"
+
+
+def test_chat_validation_and_upstream_error(client, monkeypatch):
+    from app.chat import ChatUpstreamError
+
+    msg = [{"role": "user", "content": "hi"}]
+    assert client.post("/chat", json={"api_key": "  ", "messages": msg}).status_code == 422
+    bad_custom = {"provider": "custom", "api_key": "k", "messages": msg}
+    assert client.post("/chat", json=bad_custom).status_code == 422
+
+    def fail_llm(**kwargs):
+        raise ChatUpstreamError(401, "Erreur fournisseur (401) : unauthorized")
+
+    monkeypatch.setattr("app.main.call_llm", fail_llm)
+    r = client.post("/chat", json={"provider": "openai", "api_key": "bad", "messages": msg})
+    assert r.status_code == 401
+    assert "401" in r.json()["detail"]

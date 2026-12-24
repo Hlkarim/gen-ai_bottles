@@ -10,12 +10,15 @@ __pycache__/
 data/
 
 # Modèles, artefacts lourds, builds
-models/
+models/*
+!models/detector.joblib
+!models/detector.joblib.sha256
 dist/
 results/synthetic/
 results/features_cache.npz
 results/.test_lock.json
 *.joblib
+!models/detector.joblib
 *.pt
 *.pth
 *.ckpt

@@ -16,6 +16,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from app import security
+from app.chat import ChatUpstreamError, build_context, call_llm, resolve_endpoint
 from app.security import MAX_BYTES, MAX_PIXELS
 from src.config import project_paths, read_json
 from src.report_assistant import build_report, report_status, validate_report, verify_report
@@ -24,30 +25,20 @@ log = logging.getLogger("app")
 REPORT_NAME = "rapport_genai_quality_lab.md"
 MAX_CONCURRENT = 2
 BUSY_TIMEOUT_S = 0.5
+INDEX_HTML = (Path(__file__).resolve().parent / "static" / "index.html").read_text(encoding="utf-8")
 
-PAGE = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>GenAI Quality Lab</title>
-<style>body{font-family:sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem}
-pre{background:#f4f4f4;padding:.75rem;overflow:auto}</style></head><body>
-<h1>GenAI Quality Lab</h1>
-<p>Détection de défauts sur une image de bouteille (PNG ou JPEG, 10 Mo maximum).</p>
-<form id="f"><input type="file" name="file" accept="image/png,image/jpeg" required>
-<button type="submit">Analyser</button></form>
-<pre id="out">Aucun résultat.</pre>
-<p><a href="/results">Résultats (JSON)</a> | <a href="/report">Rapport (Markdown)</a> |
-<a href="/docs">API</a></p>
-<footer><small>Usage local de confiance uniquement : lancez l'application sur 127.0.0.1
-(le modèle est un fichier joblib, donc à ne charger que s'il est de confiance).</small></footer>
-<script>
-document.getElementById("f").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const out = document.getElementById("out");
-  out.textContent = "Analyse en cours...";
-  try {
-    const r = await fetch("/predict", {method: "POST", body: new FormData(e.target)});
-    out.textContent = JSON.stringify(await r.json(), null, 2);
-  } catch (err) { out.textContent = "Erreur : " + err; }
-});
-</script></body></html>"""
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatRequest(BaseModel):
+    provider: Literal["openai", "gemini", "groq", "openrouter", "custom"] = "openai"
+    api_key: str = Field(min_length=1, max_length=500)
+    model: str | None = Field(default=None, max_length=200)
+    base_url: str | None = Field(default=None, max_length=500)
+    messages: list[ChatMessage] = Field(min_length=1, max_length=40)
 
 
 class Validation(BaseModel):
@@ -134,7 +125,7 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> str:
-        return PAGE
+        return INDEX_HTML
 
     @app.get("/health")
     def health() -> dict:
@@ -169,6 +160,29 @@ def create_app(root: Path | None = None) -> FastAPI:
             "scenario": bundle["scenario"],
             "latency_ms": latency,
         }
+
+    @app.get("/chat/context")
+    def chat_context() -> dict:
+        ctx = build_context(paths)
+        return {"context": ctx, "chars": len(ctx)}
+
+    @app.post("/chat")
+    def chat(body: ChatRequest) -> dict:
+        api_key = body.api_key.strip()
+        if not api_key:
+            raise HTTPException(422, "Clé API requise.")
+        try:
+            endpoint, model = resolve_endpoint(body.provider, body.base_url, body.model)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        system_msg = {"role": "system", "content": build_context(paths)}
+        convo = [system_msg, *[{"role": m.role, "content": m.content} for m in body.messages]]
+        log.info("chat provider=%s model=%s turns=%d", body.provider, model, len(body.messages))
+        try:
+            reply = call_llm(api_key=api_key, endpoint=endpoint, model=model, messages=convo)
+        except ChatUpstreamError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        return {"reply": reply, "provider": body.provider, "model": model}
 
     @app.get("/results")
     def results() -> JSONResponse:

@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GenAI Quality Lab</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: #d9e1ec;
+      --text: #1c2430;
+      --muted: #5a677a;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --ok-bg: #dcfce7;
+      --ok-fg: #166534;
+      --bad-bg: #fee2e2;
+      --bad-fg: #991b1b;
+      --warn-bg: #fef3c7;
+      --warn-fg: #92400e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    header h1 { margin: 0; font-size: 1.25rem; }
+    header p { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.9rem; }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+    }
+    .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge.bad { background: var(--bad-bg); color: var(--bad-fg); }
+    main {
+      max-width: 1180px;
+      margin: 1.25rem auto;
+      padding: 0 1rem 2rem;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.25rem;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.15rem 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .card.full { grid-column: 1 / -1; }
+    .card h2 { margin: 0; font-size: 1.05rem; }
+    .muted { color: var(--muted); font-size: 0.85rem; margin: 0; }
+    label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.25rem; color: var(--muted); }
+    input[type="text"], input[type="password"], input[type="file"], select, textarea {
+      width: 100%;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font: inherit;
+      font-size: 0.9rem;
+      background: #fff;
+      color: var(--text);
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.55rem 1rem;
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary {
+      background: #eef2f7;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.secondary:hover:not(:disabled) { background: #e2e8f0; }
+    .row { display: flex; gap: 0.6rem; align-items: flex-end; flex-wrap: wrap; }
+    .row > * { flex: 1; min-width: 120px; }
+    .row > button { flex: 0 0 auto; }
+    #preview {
+      max-width: 100%;
+      max-height: 220px;
+      object-fit: contain;
+      border: 1px dashed var(--border);
+      border-radius: 6px;
+      display: none;
+      background: #fafbfc;
+    }
+    .result-box {
+      padding: 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      font-size: 0.9rem;
+    }
+    .chat-log {
+      height: 310px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem;
+      background: #fafbfc;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .msg {
+      padding: 0.55rem 0.75rem;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      white-space: pre-wrap;
+      max-width: 92%;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: var(--accent);
+      color: #fff;
+    }
+    .msg.assistant {
+      align-self: flex-start;
+      background: #fff;
+      border: 1px solid var(--border);
+    }
+    .msg.error {
+      align-self: flex-start;
+      background: var(--bad-bg);
+      color: var(--bad-fg);
+      border: 1px solid #fecaca;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.45rem 0.6rem;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; background: #f8fafc; }
+    .table-wrap { overflow-x: auto; }
+    pre {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem;
+      overflow: auto;
+      max-height: 280px;
+      font-size: 0.8rem;
+      margin: 0;
+    }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.8rem;
+      padding: 0 1rem 1.5rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>GenAI Quality Lab</h1>
+      <p>Contrôle qualité industriel (MVTec AD <code>bottle</code>) — prédiction, rapport et assistant IA</p>
+    </div>
+    <div>
+      <span id="healthBadge" class="badge">Vérification...</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>1. Analyser une image</h2>
+      <p class="muted">Soumettez une image PNG ou JPEG (10 Mo max) pour obtenir une prédiction du modèle entraîné.</p>
+      <form id="predictForm" style="display:flex;flex-direction:column;gap:0.75rem;">
+        <div>
+          <label for="imageFile">Image à analyser</label>
+          <input id="imageFile" type="file" name="file" accept="image/png,image/jpeg" required>
+        </div>
+        <img id="preview" alt="Aperçu de l'image">
+        <div class="row">
+          <button type="submit" id="predictBtn">Analyser l'image</button>
+        </div>
+      </form>
+      <div id="predictOut" class="result-box">Aucun résultat pour le moment.</div>
+    </section>
+
+    <section class="card">
+      <h2>2. Assistant IA (BYOK)</h2>
+      <p class="muted">Posez des questions sur la méthodologie, l'entraînement et l'interprétation des résultats. Votre clé API reste en mémoire uniquement.</p>
+      <div class="row">
+        <div>
+          <label for="provider">Fournisseur</label>
+          <select id="provider">
+            <option value="openai">OpenAI (gpt-4o-mini)</option>
+            <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
+            <option value="groq">Groq (llama-3.3-70b-versatile)</option>
+            <option value="openrouter">OpenRouter (openai/gpt-4o-mini)</option>
+            <option value="custom">Custom (OpenAI-compatible)</option>
+          </select>
+        </div>
+        <div>
+          <label for="modelName">Modèle (optionnel)</label>
+          <input id="modelName" type="text" placeholder="Par défaut du fournisseur">
+        </div>
+      </div>
+      <div id="customUrlWrap" style="display:none;">
+        <label for="baseUrl">URL de base OpenAI-compatible</label>
+        <input id="baseUrl" type="text" placeholder="Ex: http://localhost:11434/v1">
+      </div>
+      <div>
+        <label for="apiKey">Clé API</label>
+        <input id="apiKey" type="password" placeholder="sk-... (jamais enregistrée sur disque)" autocomplete="off">
+      </div>
+      <div id="chatLog" class="chat-log">
+        <div class="msg assistant">Bonjour ! Entrez votre clé API puis posez une question, par exemple : « Pourquoi le gain du VAE n'est-il pas attribué au modèle génératif ? » ou « Comment les données ont-elles été découpées ? »</div>
+      </div>
+      <form id="chatForm" class="row">
+        <input id="chatInput" type="text" placeholder="Votre question sur le projet..." required>
+        <button type="submit" id="chatBtn">Envoyer</button>
+      </form>
+    </section>
+
+    <section class="card full">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.75rem;">
+        <div>
+          <h2>3. Résultats &amp; Rapport structuré</h2>
+          <p class="muted">Évaluation sur le test réel indépendant et export du rapport généré automatiquement.</p>
+        </div>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+          <span id="reportStatus" class="badge">Rapport : —</span>
+          <a href="/report"><button type="button" class="secondary">Exporter le rapport (.md)</button></a>
+          <a href="/results" target="_blank" rel="noopener"><button type="button" class="secondary">JSON brut</button></a>
+          <a href="/docs" target="_blank" rel="noopener"><button type="button" class="secondary">API /docs</button></a>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table id="resultsTable">
+          <thead>
+            <tr>
+              <th>Scénario</th>
+              <th>AUROC [IC 95 %]</th>
+              <th>AP</th>
+              <th>F1</th>
+              <th>Précision</th>
+              <th>Rappel</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="6" class="muted">Chargement des résultats...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <details>
+        <summary style="cursor:pointer;font-size:0.9rem;font-weight:600;">Aperçu du rapport Markdown</summary>
+        <pre id="reportPreview" style="margin-top:0.5rem;">Chargement...</pre>
+      </details>
+
+      <form id="validateForm" class="row" style="border-top:1px solid var(--border);padding-top:0.85rem;">
+        <div>
+          <label for="reviewer">Validation humaine — Relecteur</label>
+          <input id="reviewer" type="text" placeholder="Votre nom" required maxlength="100">
+        </div>
+        <div>
+          <label for="decision">Décision</label>
+          <select id="decision">
+            <option value="approved">Approuver (approved)</option>
+            <option value="rejected">Rejeter (rejected)</option>
+          </select>
+        </div>
+        <div>
+          <label for="comment">Commentaire (optionnel)</label>
+          <input id="comment" type="text" placeholder="Relecture effectuée" maxlength="2000">
+        </div>
+        <button type="submit">Valider le rapport</button>
+      </form>
+      <div id="validateOut" class="muted"></div>
+    </section>
+  </main>
+
+  <footer>
+    Usage local de confiance uniquement : lancez l'application sur 127.0.0.1
+    (le modèle est un fichier joblib, donc à ne charger que s'il est de confiance).
+    Les clés API saisies dans le chat ne sont jamais écrites sur disque.
+  </footer>
+
+  <script>
+    const fmt = (v) => typeof v === "number" ? v.toFixed(3) : "n/d";
+    const chatHistory = [];
+
+    function addMsg(role, text) {
+      const log = document.getElementById("chatLog");
+      const div = document.createElement("div");
+      div.className = "msg " + role;
+      div.textContent = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    async function loadHealth() {
+      const badge = document.getElementById("healthBadge");
+      try {
+        const r = await fetch("/health");
+        const data = await r.json();
+        if (data.model_loaded) {
+          badge.textContent = "Modèle chargé";
+          badge.className = "badge ok";
+        } else {
+          badge.textContent = "Modèle absent (models/detector.joblib)";
+          badge.className = "badge";
+        }
+      } catch {
+        badge.textContent = "API inaccessible";
+        badge.className = "badge bad";
+      }
+    }
+
+    async function loadResults() {
+      const tbody = document.querySelector("#resultsTable tbody");
+      try {
+        const r = await fetch("/results");
+        if (!r.ok) {
+          tbody.innerHTML = '<tr><td colspan="6" class="muted">Aucun résultat disponible (results/metrics.json absent).</td></tr>';
+          return;
+        }
+        const data = await r.json();
+        const rows = Object.entries(data.scenarios || {});
+        tbody.innerHTML = "";
+        for (const [name, sc] of rows) {
+          const t = sc.test || {};
+          const ci = t.auroc_ci || [];
+          const tr = document.createElement("tr");
+          const cells = [
+            name,
+            `${fmt(t.auroc)} [${fmt(ci[0])} ; ${fmt(ci[1])}]`,
+            fmt(t.ap),
+            fmt(t.f1),
+            fmt(t.precision),
+            fmt(t.recall),
+          ];
+          cells.forEach((val, i) => {
+            const td = document.createElement("td");
+            td.textContent = val;
+            if (i === 0) td.style.fontFamily = "monospace";
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        }
+      } catch {
+        tbody.innerHTML = '<tr><td colspan="6" class="muted">Erreur de chargement des résultats.</td></tr>';
+      }
+    }
+
+    async function loadReport() {
+      const statusEl = document.getElementById("reportStatus");
+      const previewEl = document.getElementById("reportPreview");
+      try {
+        const r = await fetch("/report");
+        if (!r.ok) {
+          statusEl.textContent = "Rapport : absent";
+          previewEl.textContent = "results/metrics.json absent.";
+          return;
+        }
+        const status = r.headers.get("X-Report-Status") || "draft";
+        statusEl.textContent = "Rapport : " + status;
+        statusEl.className = "badge" + (status === "approved" ? " ok" : status === "rejected" ? " bad" : "");
+        previewEl.textContent = await r.text();
+      } catch {
+        statusEl.textContent = "Rapport : erreur";
+      }
+    }
+
+    document.getElementById("imageFile").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      const img = document.getElementById("preview");
+      if (!file) { img.style.display = "none"; return; }
+      img.src = URL.createObjectURL(file);
+      img.style.display = "block";
+    });
+
+    document.getElementById("predictForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const out = document.getElementById("predictOut");
+      const btn = document.getElementById("predictBtn");
+      btn.disabled = true;
+      out.textContent = "Analyse en cours...";
+      try {
+        const r = await fetch("/predict", { method: "POST", body: new FormData(e.target) });
+        const data = await r.json();
+        if (!r.ok) {
+          out.innerHTML = `<span class="badge bad">Erreur ${r.status}</span> ${data.detail || "Requête refusée."}`;
+        } else {
+          const label = data.is_defect ? "DÉFAUT DÉTECTÉ" : "CONFORME";
+          const cls = data.is_defect ? "bad" : "ok";
+          out.innerHTML = `
+            <div style="margin-bottom:0.4rem;"><span class="badge ${cls}">${label}</span></div>
+            <div>Score : <strong>${fmt(data.score)}</strong> | Seuil : ${fmt(data.threshold)}</div>
+            <div class="muted">Scénario : ${data.scenario} | Latence : ${Math.round(data.latency_ms)} ms</div>
+          `;
+          loadHealth();
+        }
+      } catch (err) {
+        out.textContent = "Erreur : " + err;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("provider").addEventListener("change", (e) => {
+      document.getElementById("customUrlWrap").style.display = e.target.value === "custom" ? "block" : "none";
+    });
+
+    document.getElementById("chatForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const apiKey = document.getElementById("apiKey").value.trim();
+      const provider = document.getElementById("provider").value;
+      const model = document.getElementById("modelName").value.trim() || null;
+      const base_url = document.getElementById("baseUrl").value.trim() || null;
+      const input = document.getElementById("chatInput");
+      const btn = document.getElementById("chatBtn");
+      const text = input.value.trim();
+      if (!apiKey) {
+        addMsg("error", "Veuillez renseigner une clé API avant d'envoyer un message.");
+        return;
+      }
+      if (!text) return;
+
+      input.value = "";
+      addMsg("user", text);
+      chatHistory.push({ role: "user", content: text });
+      btn.disabled = true;
+
+      try {
+        const r = await fetch("/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider, api_key: apiKey, model, base_url, messages: chatHistory }),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          addMsg("error", data.detail || `Erreur ${r.status}`);
+          chatHistory.pop();
+        } else {
+          addMsg("assistant", data.reply);
+          chatHistory.push({ role: "assistant", content: data.reply });
+        }
+      } catch (err) {
+        addMsg("error", "Erreur réseau : " + err);
+        chatHistory.pop();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("validateForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const out = document.getElementById("validateOut");
+      const payload = {
+        reviewer: document.getElementById("reviewer").value.trim(),
+        decision: document.getElementById("decision").value,
+        comment: document.getElementById("comment").value.trim(),
+      };
+      try {
+        const r = await fetch("/report/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          out.textContent = "Erreur : " + (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+        } else {
+          out.textContent = `Validation enregistrée (${data.decision} par ${data.reviewer}).`;
+          loadReport();
+        }
+      } catch (err) {
+        out.textContent = "Erreur : " + err;
+      }
+    });
+
+    loadHealth();
+    loadResults();
+    loadReport();
+  </script>
+</body>
+</html>
