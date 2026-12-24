@@ -361,3 +361,42 @@ def test_chat_validation_and_upstream_error(client, monkeypatch):
     r = client.post("/chat", json={"provider": "openai", "api_key": "bad", "messages": msg})
     assert r.status_code == 401
     assert "401" in r.json()["detail"]
+
+
+def test_sample_image_and_last_prediction_in_chat(tmp_path, client, monkeypatch):
+    assert client.get("/sample-image").status_code == 404
+    sample_dir = tmp_path / "data" / "bottle" / "test" / "broken_large"
+    sample_dir.mkdir(parents=True)
+    (sample_dir / "000.png").write_bytes(png_bytes())
+    sr = client.get("/sample-image")
+    assert sr.status_code == 200 and sr.headers["x-sample-filename"] == "broken_large_000.png"
+
+    captured = {}
+
+    def fake_call_llm(*, api_key, endpoint, model, messages, timeout=30.0):
+        captured["model"] = model
+        captured["system"] = messages[0]["content"]
+        return "Analyse OK."
+
+    monkeypatch.setattr("app.main.call_llm", fake_call_llm)
+    r = client.post(
+        "/chat",
+        json={
+            "provider": "gemini",
+            "api_key": "gk-test",
+            "messages": [{"role": "user", "content": "Interprète ce résultat"}],
+            "last_prediction": {
+                "filename": "broken_large_000.png",
+                "score": 3.276,
+                "is_defect": True,
+                "threshold": 1.872,
+                "scenario": "patchcore",
+                "latency_ms": 120.5,
+            },
+        },
+    )
+    assert r.status_code == 200
+    assert captured["model"] == "gemini-3.5-flash-lite"
+    assert "DERNIÈRE IMAGE ANALYSÉE" in captured["system"]
+    assert "broken_large_000.png" in captured["system"]
+    assert "3.276" in captured["system"]

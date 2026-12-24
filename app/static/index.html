@@ -223,7 +223,7 @@
           <label for="provider">Fournisseur</label>
           <select id="provider">
             <option value="openai">OpenAI (gpt-4o-mini)</option>
-            <option value="gemini">Google Gemini (gemini-2.5-flash)</option>
+            <option value="gemini">Google Gemini (gemini-3.5-flash-lite)</option>
             <option value="groq">Groq (llama-3.3-70b-versatile)</option>
             <option value="openrouter">OpenRouter (openai/gpt-4o-mini)</option>
             <option value="custom">Custom (OpenAI-compatible)</option>
@@ -319,6 +319,7 @@
   <script>
     const fmt = (v) => typeof v === "number" ? v.toFixed(3) : "n/d";
     const chatHistory = [];
+    let lastPrediction = null;
 
     function addMsg(role, text) {
       const log = document.getElementById("chatLog");
@@ -402,6 +403,27 @@
       }
     }
 
+    async function loadSampleImage() {
+      try {
+        const r = await fetch("/sample-image");
+        if (!r.ok) return;
+        const blob = await r.blob();
+        const name = r.headers.get("X-Sample-Filename") || "sample.png";
+        const file = new File([blob], name, { type: blob.type || "image/png" });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const input = document.getElementById("imageFile");
+        input.files = dt.files;
+        const img = document.getElementById("preview");
+        img.src = URL.createObjectURL(blob);
+        img.style.display = "block";
+        document.getElementById("predictOut").textContent =
+          `Image de test présélectionnée : ${name}. Cliquez sur « Analyser l'image ».`;
+      } catch {
+        // Optional convenience only.
+      }
+    }
+
     document.getElementById("imageFile").addEventListener("change", (e) => {
       const file = e.target.files[0];
       const img = document.getElementById("preview");
@@ -422,6 +444,8 @@
         if (!r.ok) {
           out.innerHTML = `<span class="badge bad">Erreur ${r.status}</span> ${data.detail || "Requête refusée."}`;
         } else {
+          const picked = document.getElementById("imageFile").files[0];
+          lastPrediction = { ...data, filename: picked ? picked.name : null };
           const label = data.is_defect ? "DÉFAUT DÉTECTÉ" : "CONFORME";
           const cls = data.is_defect ? "bad" : "ok";
           out.innerHTML = `
@@ -466,7 +490,14 @@
         const r = await fetch("/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider, api_key: apiKey, model, base_url, messages: chatHistory }),
+          body: JSON.stringify({
+            provider,
+            api_key: apiKey,
+            model,
+            base_url,
+            messages: chatHistory,
+            last_prediction: lastPrediction,
+          }),
         });
         const data = await r.json();
         if (!r.ok) {
@@ -511,6 +542,7 @@
     });
 
     loadHealth();
+    loadSampleImage();
     loadResults();
     loadReport();
   </script>

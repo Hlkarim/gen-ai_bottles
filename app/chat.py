@@ -19,7 +19,7 @@ PROVIDERS: dict[str, dict[str, str]] = {
     "gemini": {
         "label": "Google Gemini",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "default_model": "gemini-2.5-flash",
+        "default_model": "gemini-3.5-flash-lite",
     },
     "groq": {
         "label": "Groq",
@@ -57,7 +57,7 @@ def _fmt_float(value: Any, digits: int = 3) -> str:
     return "n/d"
 
 
-def build_context(paths: ProjectPaths) -> str:
+def build_context(paths: ProjectPaths, last_prediction: dict[str, Any] | None = None) -> str:
     """Build a compact, grounded system prompt from the actual project artifacts."""
     lines: list[str] = [
         "Tu es l'assistant conversationnel du projet GenAI Quality Lab (Master 2 IA générative).",
@@ -174,6 +174,19 @@ def build_context(paths: ProjectPaths) -> str:
         lines.append("")
         lines.append("=== EXTRAIT DU RAPPORT (LIMITES, CONCLUSION, RECOMMANDATIONS) ===")
         lines.append(excerpt[:MAX_REPORT_EXCERPT])
+
+    if last_prediction:
+        verdict = "DÉFAUT DÉTECTÉ" if last_prediction.get("is_defect") else "CONFORME"
+        lines.append("")
+        lines.append("=== DERNIÈRE IMAGE ANALYSÉE DANS L'APPLICATION ===")
+        if last_prediction.get("filename"):
+            lines.append(f"- Fichier : {last_prediction['filename']}")
+        lines.append(
+            f"- Verdict : {verdict} | Score : {_fmt_float(last_prediction.get('score'))} "
+            f"| Seuil : {_fmt_float(last_prediction.get('threshold'))} "
+            f"| Scénario : {last_prediction.get('scenario', 'n/d')} "
+            f"| Latence : {_fmt_float(last_prediction.get('latency_ms'), 1)} ms"
+        )
 
     return "\n".join(lines)[:MAX_CONTEXT_CHARS]
 

@@ -33,12 +33,22 @@ class ChatMessage(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
 
 
+class LastPrediction(BaseModel):
+    filename: str | None = Field(default=None, max_length=255)
+    score: float
+    is_defect: bool
+    threshold: float
+    scenario: str = Field(max_length=100)
+    latency_ms: float | None = None
+
+
 class ChatRequest(BaseModel):
     provider: Literal["openai", "gemini", "groq", "openrouter", "custom"] = "openai"
     api_key: str = Field(min_length=1, max_length=500)
     model: str | None = Field(default=None, max_length=200)
     base_url: str | None = Field(default=None, max_length=500)
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
+    last_prediction: LastPrediction | None = None
 
 
 class Validation(BaseModel):
@@ -161,6 +171,22 @@ def create_app(root: Path | None = None) -> FastAPI:
             "latency_ms": latency,
         }
 
+    @app.get("/sample-image")
+    def sample_image() -> Response:
+        candidates = [
+            paths.data / "bottle" / "test" / "broken_large" / "000.png",
+            *sorted((paths.data / "bottle" / "test").glob("*/*.png")),
+        ]
+        sample = next((p for p in candidates if p.is_file()), None)
+        if sample is None:
+            raise HTTPException(404, "Aucune image de test locale disponible.")
+        label = f"{sample.parent.name}_{sample.name}"
+        return Response(
+            sample.read_bytes(),
+            media_type="image/png",
+            headers={"X-Sample-Filename": label},
+        )
+
     @app.get("/chat/context")
     def chat_context() -> dict:
         ctx = build_context(paths)
@@ -175,7 +201,8 @@ def create_app(root: Path | None = None) -> FastAPI:
             endpoint, model = resolve_endpoint(body.provider, body.base_url, body.model)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        system_msg = {"role": "system", "content": build_context(paths)}
+        last_pred = body.last_prediction.model_dump() if body.last_prediction else None
+        system_msg = {"role": "system", "content": build_context(paths, last_prediction=last_pred)}
         convo = [system_msg, *[{"role": m.role, "content": m.content} for m in body.messages]]
         log.info("chat provider=%s model=%s turns=%d", body.provider, model, len(body.messages))
         try:
